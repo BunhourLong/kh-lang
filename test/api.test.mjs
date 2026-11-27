@@ -428,3 +428,44 @@ test('own enumerable Symbol getters on frequency maps are never invoked', () => 
   const fromAdd = new Segmenter().addWords(withSymbolGetter)
   assert.deepEqual(tokenTexts(fromAdd.segment(CUSTOM_WORD)), [CUSTOM_WORD])
 })
+
+test('viterbi honours frequency overrides of embedded words, last write wins', () => {
+  const text = 'ខ្ញុំស្រលាញ់ភ្នំពេញ'
+  const embedded = ['ខ្ញុំ', 'ស្រលាញ់', 'ភ្នំពេញ']
+  const compound = ['ខ្ញុំ', 'ស្រលាញ់ភ្នំ', 'ពេញ']
+
+  // A custom compound outscores the embedded split...
+  const segmenter = new Segmenter({ mode: 'viterbi', dictionary: { 'ស្រលាញ់ភ្នំ': 1_000_000 } })
+  assert.deepEqual(tokenTexts(segmenter.segment(text)), compound)
+  // ...until the embedded word it competes with is boosted, demoted and boosted again.
+  segmenter.addWords({ 'ភ្នំពេញ': 4_000_000_000 })
+  assert.deepEqual(tokenTexts(segmenter.segment(text)), embedded)
+  segmenter.addWords({ 'ភ្នំពេញ': 1 })
+  assert.deepEqual(tokenTexts(segmenter.segment(text)), compound)
+  segmenter.addWords({ 'ភ្នំពេញ': 4_000_000_000 })
+  assert.deepEqual(tokenTexts(segmenter.segment(text)), embedded)
+
+  const fromCtor = new Segmenter({
+    mode: 'viterbi',
+    dictionary: { 'ស្រលាញ់ភ្នំ': 1_000_000, 'ភ្នំពេញ': 4_000_000_000 },
+  })
+  assert.deepEqual(tokenTexts(fromCtor.segment(text)), embedded)
+  const demoted = new Segmenter({
+    mode: 'viterbi',
+    dictionary: { 'ភ្នំពេញ': 1, 'ស្រលាញ់ភ្នំ': 1_000_000 },
+  })
+  assert.deepEqual(tokenTexts(demoted.segment(text)), compound)
+})
+
+test('custom words sharing prefixes with embedded words match in both modes', () => {
+  for (const mode of ['bimm', 'viterbi']) {
+    // Extends embedded words: the longer custom word wins only where it fits.
+    const longer = new Segmenter({ mode, dictionary: { 'ខ្ញុំស្រលាញ់ភ្នំ': 4_000_000_000 } })
+    assert.deepEqual(tokenTexts(longer.segment('ខ្ញុំស្រលាញ់ភ្នំពេញ')), ['ខ្ញុំស្រលាញ់ភ្នំ', 'ពេញ'], mode)
+    assert.deepEqual(tokenTexts(longer.segment('ខ្ញុំស្រលាញ់')), ['ខ្ញុំ', 'ស្រលាញ់'], mode)
+    // A custom strict prefix of embedded words leaves full embedded matches intact.
+    const prefix = new Segmenter({ mode }).addWords(['ស្រលា'])
+    assert.deepEqual(tokenTexts(prefix.segment('ខ្ញុំស្រលាញ់ភ្នំពេញ')), ['ខ្ញុំ', 'ស្រលាញ់', 'ភ្នំពេញ'], mode)
+    assert.deepEqual(tokenTexts(prefix.segment('ស្រលា')), ['ស្រលា'], mode)
+  }
+})

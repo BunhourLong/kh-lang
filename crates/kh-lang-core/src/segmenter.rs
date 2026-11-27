@@ -14,7 +14,8 @@
 //! 2. Every non-Khmer stretch becomes exactly one [`Token`] (whitespace,
 //!    Latin, digits, emoji, ZWSP, BOM, ...), and so does every stretch of
 //!    Khmer digits `U+17E0..=U+17E9`, so a number is never split.
-//! 3. Every Khmer stretch is segmented with [`bimm`] or [`viterbi`] depending
+//! 3. Every Khmer stretch is segmented with [`bimm`](crate::bimm) or
+//!    [`viterbi`](crate::viterbi) depending
 //!    on the configured [`Mode`].
 //!
 //! Offsets are UTF-16 code units (what JavaScript strings use), so the native
@@ -24,8 +25,8 @@ use std::borrow::Cow;
 use std::ops::Range;
 
 use crate::cluster::is_khmer_mark;
-use crate::dictionary::Dictionary;
-use crate::matcher::{bimm, viterbi};
+use crate::dictionary::{DEFAULT_FREQ, DictView, Dictionary, DictionaryOverlay};
+use crate::matcher::{bimm_view, viterbi_view};
 use crate::run::{RunKind, is_khmer_digit, runs};
 
 /// Segmentation algorithm.
@@ -68,11 +69,13 @@ pub struct Token {
 /// A reusable segmenter with a fixed dictionary and [`Mode`].
 ///
 /// [`Segmenter::new`] borrows the process-wide embedded dictionary without
-/// copying it; the base table is cloned only when a [`SegmenterBuilder`] adds
-/// custom words or installs a replacement dictionary.
+/// copying it. Custom words over the embedded table go into a small overlay,
+/// so the 33k-entry base is never copied; only a replacement dictionary from
+/// [`SegmenterBuilder::dictionary`] is owned (and takes custom words directly).
 #[derive(Debug, Clone)]
 pub struct Segmenter {
-    dictionary: Cow<'static, Dictionary>,
+    base: Cow<'static, Dictionary>,
+    overlay: Option<DictionaryOverlay>,
     mode: Mode,
 }
 
@@ -96,7 +99,8 @@ impl Segmenter {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            dictionary: Cow::Borrowed(Dictionary::embedded()),
+            base: Cow::Borrowed(Dictionary::embedded()),
+            overlay: None,
             mode: Mode::default(),
         }
     }
@@ -121,6 +125,47 @@ impl Segmenter {
     #[must_use]
     pub fn mode(&self) -> Mode {
         self.mode
+    }
+
+    /// Adds (or re-weights) one custom word in place.
+    ///
+    /// Over the embedded dictionary the word goes into a lightweight overlay
+    /// (the shared base is never copied); over a replacement dictionary it is
+    /// inserted directly. Repeating a word keeps the last frequency.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use kh_lang_core::Segmenter;
+    ///
+    /// let mut segmenter = Segmenter::new();
+    /// segmenter.add_word_with_freq("ខ្ញុំស្រលាញ់", 10_000);
+    /// assert_eq!(segmenter.segment("ខ្ញុំស្រលាញ់").len(), 1);
+    /// ```
+    pub fn add_word_with_freq(&mut self, word: &str, freq: u32) {
+        match &mut self.base {
+            Cow::Borrowed(base) => self
+                .overlay
+                .get_or_insert_with(DictionaryOverlay::default)
+                .insert(base, word, freq),
+            Cow::Owned(dict) => dict.insert(word, freq),
+        }
+    }
+
+    /// The combined base + overlay lookup view.
+    fn dict_view(&self) -> DictView<'_> {
+        match &self.overlay {
+            Some(overlay) => overlay.view(&self.base),
+            None => DictView::single(&self.base),
+        }
+    }
+
+    /// Matches one Khmer run with the configured [`Mode`].
+    fn match_khmer_run(&self, run_text: &str) -> Vec<Range<usize>> {
+        match self.mode {
+            Mode::Bimm => bimm_view(self.dict_view(), run_text),
+            Mode::Viterbi => viterbi_view(self.dict_view(), run_text),
+        }
     }
 
     /// Segments `text` into contiguous, lossless [`Token`]s.
@@ -154,18 +199,18 @@ impl Segmenter {
         let mut tokens = Vec::new();
         let mut utf16_offset = 0u32;
         for run in runs(text) {
-            let run_text = &text[run.byte_range];
+            let Some(run_text) = text.get(run.byte_range) else {
+                continue;
+            };
             match run.kind {
                 RunKind::Other | RunKind::KhmerDigit => {
                     utf16_offset = push_token(&mut tokens, run_text, utf16_offset);
                 }
                 RunKind::Khmer => {
-                    let ranges = match self.mode {
-                        Mode::Bimm => bimm(&self.dictionary, run_text),
-                        Mode::Viterbi => viterbi(&self.dictionary, run_text),
-                    };
-                    for range in ranges {
-                        utf16_offset = push_token(&mut tokens, &run_text[range], utf16_offset);
+                    for range in self.match_khmer_run(run_text) {
+                        if let Some(piece) = run_text.get(range) {
+                            utf16_offset = push_token(&mut tokens, piece, utf16_offset);
+                        }
                     }
                 }
             }
@@ -235,11 +280,7 @@ impl Segmenter {
             };
             let mut chunks: Vec<(Range<usize>, usize)> = Vec::new();
             if needs_split {
-                let ranges = match self.mode {
-                    Mode::Bimm => bimm(&self.dictionary, slice),
-                    Mode::Viterbi => viterbi(&self.dictionary, slice),
-                };
-                for range in ranges {
+                for range in self.match_khmer_run(slice) {
                     if let Some(last) = chunks.last_mut()
                         && let (Some(prev), Some(next)) =
                             (slice.get(last.0.clone()), slice.get(range.clone()))
@@ -325,13 +366,14 @@ fn zwsp_allowed(left: &str, right: &str) -> bool {
 /// The defaults match [`Segmenter::new`]: the embedded dictionary in
 /// [`Mode::Bimm`]. A replacement dictionary passed to
 /// [`dictionary`](Self::dictionary) becomes the base table; words added with
-/// [`add_word`](Self::add_word) or [`add_words`](Self::add_words) are layered
-/// on top of whichever base table is selected.
+/// [`add_word`](Self::add_word), [`add_words`](Self::add_words) or
+/// [`add_word_with_freq`](Self::add_word_with_freq) are layered on top of
+/// whichever base table is selected (see [`Segmenter::add_word_with_freq`]).
 #[derive(Debug, Clone, Default)]
 pub struct SegmenterBuilder {
     mode: Mode,
     dictionary: Option<Dictionary>,
-    extras: Vec<String>,
+    extras: Vec<(String, u32)>,
 }
 
 impl SegmenterBuilder {
@@ -358,7 +400,15 @@ impl SegmenterBuilder {
     /// replace it.
     #[must_use]
     pub fn add_word(mut self, word: &str) -> Self {
-        self.extras.push(word.to_owned());
+        self.extras.push((word.to_owned(), DEFAULT_FREQ));
+        self
+    }
+
+    /// Adds one extra word with an explicit frequency; repeating a word keeps
+    /// the last frequency.
+    #[must_use]
+    pub fn add_word_with_freq(mut self, word: &str, freq: u32) -> Self {
+        self.extras.push((word.to_owned(), freq));
         self
     }
 
@@ -369,38 +419,37 @@ impl SegmenterBuilder {
     #[must_use]
     pub fn add_words(mut self, words: &[&str]) -> Self {
         for &word in words {
-            self.extras.push(word.to_owned());
+            self.extras.push((word.to_owned(), DEFAULT_FREQ));
         }
         self
     }
 
     /// Builds the [`Segmenter`].
     ///
-    /// The embedded dictionary stays borrowed unless a replacement table or
-    /// extra words require an owned copy.
+    /// The embedded dictionary always stays borrowed; extra words over it
+    /// live in a small overlay.
     #[must_use]
     pub fn build(self) -> Segmenter {
-        let mut dictionary = match self.dictionary {
-            Some(dictionary) => Cow::Owned(dictionary),
-            None => Cow::Borrowed(Dictionary::embedded()),
-        };
-        if !self.extras.is_empty() {
-            let dictionary = dictionary.to_mut();
-            for word in &self.extras {
-                dictionary.add(word);
-            }
-        }
-        Segmenter {
-            dictionary,
+        let mut segmenter = Segmenter {
+            base: self
+                .dictionary
+                .map_or_else(|| Cow::Borrowed(Dictionary::embedded()), Cow::Owned),
+            overlay: None,
             mode: self.mode,
+        };
+        for (word, freq) in &self.extras {
+            segmenter.add_word_with_freq(word, *freq);
         }
+        segmenter
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::borrow::Cow;
+
     use super::{Mode, Segmenter, Token, zwsp_allowed};
-    use crate::dictionary::Dictionary;
+    use crate::dictionary::{DEFAULT_FREQ, Dictionary};
     use crate::run::RunKind;
 
     fn token_texts(tokens: &[Token]) -> Vec<&str> {
@@ -740,5 +789,73 @@ mod tests {
             .wrapping_mul(6_364_136_223_846_793_005)
             .wrapping_add(1_442_695_040_888_963_407);
         *state >> 33
+    }
+
+    fn borrows_embedded(segmenter: &Segmenter) -> bool {
+        matches!(&segmenter.base, Cow::Borrowed(base) if std::ptr::eq(*base, Dictionary::embedded()))
+    }
+
+    #[test]
+    fn custom_words_overlay_the_embedded_dictionary_without_copying() {
+        const TEXTS: &[&str] = &[
+            "ខ្ញុំស្រលាញ់ភ្នំពេញ",
+            "សូមស្វាគមន៍មកកាន់ប្រទេសកម្ពុជា",
+            "ខ្ញុំស្រលាញ់ភ្នំពេញ។ ខ្ញុំស្រ abc កខគឃ",
+            "យូររបៀបថៃក្រម៉ា",
+        ];
+        // Each script: (word, freq) steps, applied in order.
+        let scripts: &[&[(&str, u32)]] = &[
+            &[("កខគឃ", DEFAULT_FREQ)],                        // new word
+            &[("ខ្ញុំស្រ", 1_000_000)],                            // prefix of embedded words
+            &[("ខ្ញុំស្រលាញ់ភ្នំ", 50_000)],                           // extends embedded words
+            &[("ភ្នំពេញ", 1)],                                   // override down
+            &[("ស្រលាញ់", 5_000_000)],                          // override up
+            &[("ភ្នំពេញ", 1), ("ភ្នំពេញ", 9_000_000), ("ភ្នំពេញ", 2)], // double override
+        ];
+        for mode in [Mode::Bimm, Mode::Viterbi] {
+            for &script in scripts {
+                let mut cloned = Segmenter::builder()
+                    .mode(mode)
+                    .dictionary(Dictionary::embedded().clone());
+                let mut built = Segmenter::builder().mode(mode);
+                let mut in_place = Segmenter::builder().mode(mode).build();
+                for &(word, freq) in script {
+                    cloned = cloned.add_word_with_freq(word, freq);
+                    built = built.add_word_with_freq(word, freq);
+                    in_place.add_word_with_freq(word, freq);
+                }
+                let cloned = cloned.build();
+                let built = built.build();
+                for segmenter in [&built, &in_place] {
+                    assert!(borrows_embedded(segmenter), "{mode:?} {script:?}");
+                    assert_eq!(
+                        segmenter.dict_view().total_freq(),
+                        cloned.dict_view().total_freq()
+                    );
+                    for &text in TEXTS {
+                        assert_eq!(
+                            segmenter.segment(text),
+                            cloned.segment(text),
+                            "{mode:?} {script:?} {text}"
+                        );
+                        assert_eq!(segmenter.insert_zwsp(text), cloned.insert_zwsp(text));
+                    }
+                }
+            }
+        }
+        let added = Segmenter::builder().add_word("កខគឃ").build();
+        assert!(borrows_embedded(&added));
+        assert!(added.overlay.is_some());
+        assert!(Segmenter::builder().build().overlay.is_none());
+        assert_eq!(token_texts(&added.segment("កខគឃ")), ["កខគឃ"]);
+    }
+
+    #[test]
+    fn add_word_with_freq_on_replacement_dictionary_inserts_directly() {
+        let mut segmenter = Segmenter::builder().dictionary(Dictionary::new()).build();
+        segmenter.add_word_with_freq("កខ", 3);
+        assert!(segmenter.overlay.is_none());
+        assert!(matches!(&segmenter.base, Cow::Owned(d) if d.freq("កខ") == Some(3)));
+        assert_eq!(token_texts(&segmenter.segment("កខគ")), ["កខ", "គ"]);
     }
 }

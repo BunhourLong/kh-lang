@@ -12,7 +12,6 @@
 //! - [`Token`], [`SegmentOptions`], [`SegmenterOptions`] — TypeScript shapes.
 
 use std::collections::HashMap;
-use std::sync::Arc;
 
 use kh_lang_core::dictionary::DEFAULT_FREQ;
 use kh_lang_core::{Segmenter as CoreSegmenter, Token as CoreToken};
@@ -158,9 +157,7 @@ pub fn normalize(text: String) -> String {
 /// rather than replacing it.
 #[napi]
 pub struct Segmenter {
-    inner: Arc<CoreSegmenter>,
-    mode: kh_lang_core::Mode,
-    extras: HashMap<String, u32>,
+    inner: CoreSegmenter,
 }
 
 #[napi]
@@ -175,12 +172,11 @@ impl Segmenter {
         #[napi(ts_arg_type = "SegmenterOptions | null | undefined")] options: Option<Unknown<'_>>,
     ) -> Result<Self> {
         let (mode, extras) = parse_segmenter_options(&env, options)?;
-        let inner = Arc::new(build_segmenter(mode, &extras));
-        Ok(Self {
-            inner,
-            mode,
-            extras,
-        })
+        let mut inner = CoreSegmenter::builder().mode(mode).build();
+        for (word, freq) in extras {
+            inner.add_word_with_freq(&word, freq);
+        }
+        Ok(Self { inner })
     }
 
     /// Segments `text` into contiguous, lossless [`Token`]s with UTF-16
@@ -235,8 +231,9 @@ impl Segmenter {
         let parsed = parse_words(&env, words, Status::Words, "words")?;
         // Validate every addition before touching the receiver.
         let additions = extras_from_words(parsed)?;
-        self.extras.extend(additions);
-        self.inner = Arc::new(build_segmenter(self.mode, &self.extras));
+        for (word, freq) in additions {
+            self.inner.add_word_with_freq(&word, freq);
+        }
         Ok(this)
     }
 }
@@ -256,9 +253,9 @@ fn parse_segment_options(env: &Env, options: Option<Unknown<'_>>) -> Result<kh_l
 fn parse_segmenter_options(
     env: &Env,
     options: Option<Unknown<'_>>,
-) -> Result<(kh_lang_core::Mode, HashMap<String, u32>)> {
+) -> Result<(kh_lang_core::Mode, Vec<(String, u32)>)> {
     let Some(options) = options else {
-        return Ok((kh_lang_core::Mode::default(), HashMap::new()));
+        return Ok((kh_lang_core::Mode::default(), Vec::new()));
     };
     let object = expect_object(env, options, Status::Options, "options")?;
     let mode = parse_mode(&object)?
@@ -266,7 +263,7 @@ fn parse_segmenter_options(
         .unwrap_or_default();
     let extras = match parse_dictionary(env, &object)? {
         Some(words) => extras_from_words(words)?,
-        None => HashMap::new(),
+        None => Vec::new(),
     };
     Ok((mode, extras))
 }
@@ -712,22 +709,19 @@ fn parse_words(env: &Env, value: Unknown<'_>, status: Status, label: &str) -> Re
     Ok(ParsedWords::Frequencies(frequencies))
 }
 
-/// Validates parsed words and turns them into a word → frequency map.
-fn extras_from_words(words: ParsedWords) -> Result<HashMap<String, u32>> {
-    let mut extras = HashMap::new();
+/// Validates every parsed word before any is applied, keeping input order so
+/// a later duplicate overrides an earlier one.
+fn extras_from_words(words: ParsedWords) -> Result<Vec<(String, u32)>> {
     match words {
-        ParsedWords::Names(names) => {
-            for name in names {
-                extras.insert(validate_word(name)?, DEFAULT_FREQ);
-            }
-        }
-        ParsedWords::Frequencies(frequencies) => {
-            for (name, frequency) in frequencies {
-                extras.insert(validate_word(name)?, validate_frequency(frequency)?);
-            }
-        }
+        ParsedWords::Names(names) => names
+            .into_iter()
+            .map(|name| Ok((validate_word(name)?, DEFAULT_FREQ)))
+            .collect(),
+        ParsedWords::Frequencies(frequencies) => frequencies
+            .into_iter()
+            .map(|(name, frequency)| Ok((validate_word(name)?, validate_frequency(frequency)?)))
+            .collect(),
     }
-    Ok(extras)
 }
 
 /// Rejects empty, whitespace-only, or line-breaking words.
@@ -754,19 +748,4 @@ fn validate_frequency(frequency: f64) -> Result<u32> {
         ));
     }
     Ok(frequency.trunc() as u32)
-}
-
-/// Rebuilds the core segmenter from the embedded dictionary plus `extras`.
-fn build_segmenter(mode: kh_lang_core::Mode, extras: &HashMap<String, u32>) -> CoreSegmenter {
-    if extras.is_empty() {
-        return CoreSegmenter::builder().mode(mode).build();
-    }
-    let mut dictionary = kh_lang_core::Dictionary::embedded().clone();
-    for (word, frequency) in extras {
-        dictionary.insert(word, *frequency);
-    }
-    CoreSegmenter::builder()
-        .mode(mode)
-        .dictionary(dictionary)
-        .build()
 }
