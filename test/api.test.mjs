@@ -129,6 +129,44 @@ test('invalid custom words throw ERR_KH_WORDS', () => {
   }
 })
 
+test('custom words are capped at 256 characters', () => {
+  // Code points, not UTF-16 units: 256 emoji are 512 UTF-16 units.
+  for (const longest of ['ក'.repeat(256), '😀'.repeat(256)]) {
+    const texts = new Segmenter({ dictionary: [longest] }).segment(longest).map((token) => token.text)
+    assert.deepEqual(texts, [longest])
+  }
+  for (const word of ['ក'.repeat(257), '😀'.repeat(257)]) {
+    assertThrowsCode(() => new Segmenter({ dictionary: [word] }), 'ERR_KH_WORDS')
+    assertThrowsCode(() => new Segmenter({ dictionary: { [word]: 5 } }), 'ERR_KH_WORDS')
+    assertThrowsCode(() => new Segmenter().addWords([word]), 'ERR_KH_WORDS')
+    assertThrowsCode(() => new Segmenter().addWords({ [word]: 5 }), 'ERR_KH_WORDS')
+  }
+
+  const segmenter = new Segmenter()
+  const before = segmenter.segment(CUSTOM_WORD)
+  assertThrowsCode(() => segmenter.addWords([CUSTOM_WORD, 'ក'.repeat(257)]), 'ERR_KH_WORDS')
+  assert.deepEqual(segmenter.segment(CUSTOM_WORD), before)
+})
+
+test('an overlong word is rejected before later entries are read', () => {
+  // Each entry is copied into native memory, so an array repeating one huge
+  // string must fail on its first entry instead of copying them all.
+  const overlong = 'ក'.repeat(257)
+  for (const make of [
+    (read) => Object.defineProperty([overlong, 'x'], 1, { get: read }),
+    (read) => Object.defineProperty({ [overlong]: 5 }, 'x', { get: read, enumerable: true }),
+  ]) {
+    let reads = 0
+    const read = () => {
+      reads += 1
+      return reads
+    }
+    assertThrowsCode(() => new Segmenter({ dictionary: make(read) }), 'ERR_KH_WORDS')
+    assertThrowsCode(() => new Segmenter().addWords(make(read)), 'ERR_KH_WORDS')
+    assert.equal(reads, 0)
+  }
+})
+
 test('invalid frequencies throw ERR_KH_WORDS', () => {
   for (const frequency of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 32]) {
     assertThrowsCode(

@@ -111,8 +111,9 @@ Inputs are validated in Rust. Invalid values throw an ordinary `Error` with a
 stable code:
 
 - `ERR_KH_OPTIONS` — unknown mode or malformed options.
-- `ERR_KH_WORDS` — empty/whitespace-only word, a word containing tab, CR, or
-  LF, or a non-finite, non-positive, or out-of-range frequency.
+- `ERR_KH_WORDS` — empty/whitespace-only word, a word longer than 256
+  characters (Unicode code points), a word containing tab, CR, or LF, or a
+  non-finite, non-positive, or out-of-range frequency.
 
 ## Modes
 

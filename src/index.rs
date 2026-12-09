@@ -656,7 +656,9 @@ fn parse_words(env: &Env, value: Unknown<'_>, status: Status, label: &str) -> Re
                 return Err(Error::new(status, format!("missing {label} entry {index}")));
             }
             match array.get::<String>(index).map_err(entry_error)? {
-                Some(word) => words.push(word),
+                // Validate before retaining the next copy: an array repeating
+                // one huge string must not accumulate native copies.
+                Some(word) => words.push(validate_word(word)?),
                 None => {
                     return Err(Error::new(status, format!("missing {label} entry {index}")));
                 }
@@ -704,30 +706,40 @@ fn parse_words(env: &Env, value: Unknown<'_>, status: Status, label: &str) -> Re
             .and_then(|name| name.into_utf8())
             .and_then(|name| name.into_owned())
             .map_err(invalid(status, label))?;
-        frequencies.push((name, frequency));
+        frequencies.push((validate_word(name)?, frequency));
     }
     Ok(ParsedWords::Frequencies(frequencies))
 }
 
-/// Validates every parsed word before any is applied, keeping input order so
-/// a later duplicate overrides an earlier one.
+/// Validates every parsed frequency before any word is applied (words are
+/// validated while parsing), keeping input order so a later duplicate
+/// overrides an earlier one.
 fn extras_from_words(words: ParsedWords) -> Result<Vec<(String, u32)>> {
     match words {
-        ParsedWords::Names(names) => names
-            .into_iter()
-            .map(|name| Ok((validate_word(name)?, DEFAULT_FREQ)))
-            .collect(),
+        ParsedWords::Names(names) => {
+            Ok(names.into_iter().map(|name| (name, DEFAULT_FREQ)).collect())
+        }
         ParsedWords::Frequencies(frequencies) => frequencies
             .into_iter()
-            .map(|(name, frequency)| Ok((validate_word(name)?, validate_frequency(frequency)?)))
+            .map(|(name, frequency)| Ok((name, validate_frequency(frequency)?)))
             .collect(),
     }
 }
 
-/// Rejects empty, whitespace-only, or line-breaking words.
+/// Longest custom word accepted, in Unicode scalar values. Each character
+/// costs roughly 200 B of trie memory, so this bounds a word's footprint; the
+/// longest embedded dictionary entry is 30 characters.
+const MAX_WORD_CHARS: usize = 256;
+
+/// Rejects empty, whitespace-only, line-breaking, or overlong words.
 fn validate_word(word: String) -> Result<String> {
     if word.trim().is_empty() {
         return Err(words_error("word must not be empty or whitespace-only"));
+    }
+    if word.chars().nth(MAX_WORD_CHARS).is_some() {
+        return Err(words_error(format!(
+            "word must be at most {MAX_WORD_CHARS} characters"
+        )));
     }
     if word
         .chars()
