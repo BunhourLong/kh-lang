@@ -29,7 +29,7 @@ The codebase is the memory future AI sessions imitate. When a bad pattern, footg
 - Any task touching 1 file or describable in one sentence: do it inline, skip orchestration.
 - Conventional Commits, one concern per commit, never mix fix+feature, never commit
   unverified code. No co-author trailers or AI attribution.
-- Never push commits to `main` (or any remote) until everything is committed, verified, security-audited, AND the user explicitly asks to push.
+- Commit verified work locally without asking. Push or tag only when the user asks. Run the pre-push `security-audit` as soon as unpushed commits are ready, without waiting to be asked, so a push can go out as soon as the user requests it; never push past an unresolved audit finding.
 - Deterministic checks (fmt/clippy/tests) run BEFORE review, never instead of it.
 - Two-phase review: during coding, run deterministic gates (`fmt`/`clippy`/`cargo test`/`npm test`/`tsc`) + Delikit code review per `.claude/run-task.md`; before pushing to `main` or rolling out a release, run a fresh-context pen-test using the `security-audit` skill (plus `github-actions-hardening` if workflows changed) on `claudeAgent_2` / `claude-opus-5-5` (`effort: high`), and fix or report every confirmed finding before pushing.
 - User-visible errors on the JS surface must be structured (NapiError → `code`), not panics.

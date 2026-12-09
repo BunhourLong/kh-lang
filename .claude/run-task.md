@@ -7,7 +7,7 @@
 - Constraints: CLAUDE.md, AGENTS.md (including banned patterns + ban-on-sight with deterministic lint/clippy/test enforcement), .kh-lang/spec.md, .kh-lang/decisions.md; crates/kh-lang-core stays zero-dep & pure Rust (#![deny(missing_docs)]); lossless segmentation; structured N-API error codes (ERR_KH_OPTIONS, ERR_KH_WORDS); apply ponytail (ultra) before coding
 - High risk: changes to crates/kh-lang-core/src/{cluster,matcher,segmenter}.rs, src/index.rs (FFI/unsafe), .github/workflows/*, release/publish scripts
 - Review: coding-phase review via fresh-context reviewer per ~/.agents/routing.md on high-risk tasks and before release; pre-push / rollout pen-test via `security-audit` skill (plus `github-actions-hardening` for workflows) on `claudeAgent_2` / `claude-opus-5-5` (`effort: high`)
-- Git: Conventional Commits, one concern per commit, no AI attribution; never stage unrelated changes; commit locally only and never push/tag until the pre-push `security-audit` pen-test passes AND the user explicitly authorizes pushing
+- Git: Conventional Commits, one concern per commit, no AI attribution; never stage unrelated changes; commit verified work locally without asking; run the pre-push `security-audit` pen-test as soon as unpushed commits are ready; push/tag only when the user asks, and only after that audit passes
 - Close: update .kh-lang/STATE.md (and .kh-lang/decisions.md for architectural choices); stop after one task
 
 ## Worker routing
