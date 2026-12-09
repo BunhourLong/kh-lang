@@ -22,3 +22,15 @@ napi-derive = "3"
 
 [build-dependencies]
 napi-build = "2"
+
+# panic stays "unwind": napi-rs catches Rust panics at the FFI boundary.
+[profile.release]
+lto = true
+codegen-units = 1
+strip = "symbols"
+
+# Standalone benchmark of the core; never linked into the addon.
+[[bench]]
+name = "core"
+path = "bench/core.rs"
+harness = false

@@ -142,6 +142,38 @@ segmenter.segment('ស្រលាញ់ភ្នំពេញ').map((token) => t
 
 The embedded dictionary still works after adding custom words.
 
+## Benchmarks
+
+Measured on an Apple M5 (10 cores, 16 GB), macOS 26.6.2, Node.js v26.13.0,
+rustc 1.99.1. The input is the 100 sentences of `test/fixtures/gold-100.mjs`
+joined with spaces (6,165 UTF-8 bytes). Each figure is the median of 11 samples
+after a warm-up; ranges span three runs on a lightly loaded machine. Results
+vary with system load and core scheduling, so compare runs on the same machine.
+Node.js numbers include the N-API string and array conversion. The Node.js
+segmentation rows call the top-level `segment()`, which parses options and
+builds a segmenter on every call; the Rust rows reuse one `Segmenter`.
+Instantiation rows are warm (the embedded dictionary is already loaded), and
+their 100 custom words are the 100 corpus sentences added as dictionary entries.
+
+| Case | Node.js addon | Rust core |
+| --- | --- | --- |
+| Segment corpus, `bimm` | 123–126 µs (49–50 MB/s) | 80–83 µs (74–77 MB/s) |
+| Segment corpus, `viterbi` | 129–130 µs (47–48 MB/s) | 81 µs (76 MB/s) |
+| Default instantiation | 0.64–0.66 µs | 0.5–0.7 ns |
+| Instantiation with 100 custom entries | 108–111 µs | 77–84 µs |
+| `new Segmenter().addWords(100 entries)` | 104–108 µs | — |
+
+The release profile (LTO, one codegen unit, stripped symbols) shrinks the
+darwin-arm64 addon from 1,611,568 to 1,343,296 bytes.
+
+Reproduce:
+
+```sh
+npm run build            # release addon; bench.mjs refuses a debug build
+node bench/bench.mjs     # Node.js addon
+cargo bench --bench core # Rust core
+```
+
 ## Build from source
 
 Prerequisites: Node.js 20+, npm, and a stable Rust toolchain with `rustfmt` and
