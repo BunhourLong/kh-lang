@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import { runInNewContext } from 'node:vm'
-import { Segmenter, normalize, segment } from '../index.js'
+import { SegmentMode, Segmenter, normalize, segment } from '../index.js'
 import { tokenTexts } from './helpers.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -47,6 +47,7 @@ test('index.d.ts documents the public surface and is listed in package.json', ()
     'export declare function asciiDigitsToKhmer',
     'export declare class Segmenter',
     'export type SegmentMode',
+    'export declare const SegmentMode',
     'export interface SegmenterOptions',
     'export interface SegmentOptions',
     'export interface Token',
@@ -110,6 +111,11 @@ test('addWords is additive, chains, and returns a Segmenter', () => {
   assert.deepEqual(tokenTexts(chained.segment(CUSTOM_WORD)), [CUSTOM_WORD])
   assert.deepEqual(tokenTexts(chained.segment(OTHER_CUSTOM_WORD)), [OTHER_CUSTOM_WORD])
   assert.deepEqual(tokenTexts(chained.segment('ខ្ញុំ')), ['ខ្ញុំ'])
+})
+
+test('SegmentMode is a runtime object of the accepted mode strings', () => {
+  assert.deepEqual({ ...SegmentMode }, { Bimm: 'bimm', Viterbi: 'viterbi' })
+  assert.deepEqual(segment('ខ្ញុំស្រលាញ់', { mode: SegmentMode.Viterbi }), segment('ខ្ញុំស្រលាញ់', { mode: 'viterbi' }))
 })
 
 test('invalid modes and options throw ERR_KH_OPTIONS', () => {

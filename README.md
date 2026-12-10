@@ -46,10 +46,12 @@ const { segment, Segmenter, normalize } = require('kh-lang')
 ### `segment(text, options?)`
 
 Returns `string[]`: the token texts, in order. `options.mode` is `'bimm'`
-(default) or `'viterbi'`.
+(default) or `'viterbi'`; the exported `SegmentMode` object holds the same
+strings (`SegmentMode.Viterbi === 'viterbi'`).
 
 ```js
 segment('ខ្ញុំស្រលាញ់ភ្នំពេញ', { mode: 'viterbi' })
+segment('ខ្ញុំស្រលាញ់ភ្នំពេញ', { mode: SegmentMode.Viterbi })
 ```
 
 ### `new Segmenter(options?)`

@@ -110,10 +110,22 @@ export interface SegmenterOptions {
 /**
  * Segmentation algorithm.
  *
- * The generated TypeScript type is `'bimm' | 'viterbi'`; the default is
- * `'bimm'` everywhere.
+ * The generated TypeScript type is `'bimm' | 'viterbi'`, and the runtime
+ * `SegmentMode` object maps `Bimm`/`Viterbi` to those strings. The default
+ * is `'bimm'` everywhere.
  */
 export type SegmentMode = 'bimm' | 'viterbi'
+
+/** Runtime values of [`SegmentMode`], e.g. `SegmentMode.Viterbi === 'viterbi'`. */
+export declare const SegmentMode: SegmentModeValues
+
+/** Shape of the runtime `SegmentMode` object. */
+export interface SegmentModeValues {
+  /** Bidirectional maximal matching (default). */
+  readonly Bimm: 'bimm'
+  /** Frequency-scored Viterbi dynamic programming. */
+  readonly Viterbi: 'viterbi'
+}
 
 /** Options accepted by the top-level [`segment`] function. */
 export interface SegmentOptions {

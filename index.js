@@ -842,4 +842,5 @@ module.exports.khmerDigitsToAscii = nativeBinding.khmerDigitsToAscii
 module.exports.normalize = nativeBinding.normalize
 module.exports.segment = nativeBinding.segment
 module.exports.SegmentMode = nativeBinding.SegmentMode
+module.exports.SegmentMode = nativeBinding.SegmentMode
 module.exports.splitSentences = nativeBinding.splitSentences

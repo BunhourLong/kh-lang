@@ -23,6 +23,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   release for a `v*` tag after npm publishing. It is the only job with
   `contents: write`, checks out no code, and skips a release that already
   exists.
+- `SegmentMode` is now declared as a value in `index.d.ts`, so TypeScript
+  accepts `import { SegmentMode } from 'kh-lang'` and
+  `{ mode: SegmentMode.Viterbi }`. It was already exported at runtime; the
+  `'bimm' | 'viterbi'` type and string literals keep working.
 
 ### Changed
 

@@ -9,4 +9,6 @@ const parts: string[] = kh.clusters('ខ្ញុំ')
 const sentences: string[] = kh.splitSentences('ក។ ខ')
 const digits: string = kh.khmerDigitsToAscii(kh.asciiDigitsToKhmer('2026'))
 const segmenter: InstanceType<typeof kh.Segmenter> = new kh.Segmenter()
-void [words, parts, sentences, digits, segmenter]
+const viterbi: 'viterbi' = kh.SegmentMode.Viterbi
+const moded: string[] = new kh.Segmenter({ mode: kh.SegmentMode.Bimm }).segment('ខ្ញុំ').map((token) => token.text)
+void [words, parts, sentences, digits, segmenter, viterbi, moded]

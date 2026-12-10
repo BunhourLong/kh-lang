@@ -60,8 +60,9 @@ fn words_error(message: impl Into<String>) -> Error<Status> {
 
 /// Segmentation algorithm.
 ///
-/// The generated TypeScript type is `'bimm' | 'viterbi'`; the default is
-/// `'bimm'` everywhere.
+/// The generated TypeScript type is `'bimm' | 'viterbi'`, and the runtime
+/// `SegmentMode` object maps `Bimm`/`Viterbi` to those strings. The default
+/// is `'bimm'` everywhere.
 #[napi(string_enum = "lowercase")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SegmentMode {
@@ -71,6 +72,29 @@ pub enum SegmentMode {
     /// Frequency-scored Viterbi dynamic programming.
     Viterbi,
 }
+
+/// Shape of the runtime `SegmentMode` object.
+#[napi(object, object_from_js = false)]
+pub struct SegmentModeValues {
+    /// Bidirectional maximal matching (default).
+    #[napi(js_name = "Bimm", readonly, ts_type = "'bimm'")]
+    pub bimm: &'static str,
+    /// Frequency-scored Viterbi dynamic programming.
+    #[napi(js_name = "Viterbi", readonly, ts_type = "'viterbi'")]
+    pub viterbi: &'static str,
+}
+
+/// Runtime values of [`SegmentMode`], e.g. `SegmentMode.Viterbi === 'viterbi'`.
+// napi's `string_enum` already exports an equal object at runtime but, under
+// `--no-const-enum`, declares only the type; this const adds the value
+// declaration to `index.d.ts`. Both register the `SegmentMode` export, so the
+// generated `index.js` assigns it twice (harmless).
+#[allow(non_upper_case_globals)]
+#[napi]
+pub const SegmentMode: SegmentModeValues = SegmentModeValues {
+    bimm: "bimm",
+    viterbi: "viterbi",
+};
 
 impl From<SegmentMode> for kh_lang_core::Mode {
     fn from(mode: SegmentMode) -> Self {
