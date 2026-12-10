@@ -35,7 +35,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest, windows-11-arm]
         node: [20, 22, 24]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -49,6 +49,41 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm test
       - run: npx tsc --noEmit
+
+  musl:
+    name: musl (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      # JavaScript actions cannot run inside Alpine job containers on arm64
+      # runners, so the container is driven with plain `docker run`.
+      - name: Build and test in Alpine
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          docker run --rm -i -e TARGET -v "$GITHUB_WORKSPACE:/build" -w /build \
+            node:20-alpine@sha256:fb4cd12c85ee03686f6af5362a0b0d56d50c58a04632e6c0fb8363f609372293 sh -s <<'SH'
+          set -eu
+          apk add --no-cache rustup gcc musl-dev
+          rustup-init -y --profile minimal --default-toolchain stable
+          . "$HOME/.cargo/env"
+          npm ci --ignore-scripts
+          # napi assumes a cross linker for musl; this is a native build, so use gcc.
+          export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=gcc CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=gcc
+          npx napi build --platform --no-const-enum --target "$TARGET"
+          node -e "const b=require('./index.js');if(b.__napiBindingTarget!=='native')process.exit(1)"
+          node --test
+          SH
 
   pack:
     name: pack

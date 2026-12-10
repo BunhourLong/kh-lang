@@ -15,9 +15,10 @@ npm install kh-lang
 
 Requires Node.js 20.16+ (or 22.3+ / 24+). The package is a native addon built with
 [napi-rs](https://napi.rs/). Prebuilt binaries ship for macOS (x64/arm64),
-Linux glibc (x64/arm64), and Windows (x64) as platform packages
-(`kh-lang-<platform>`) that npm installs automatically through
-`optionalDependencies`. Every other platform needs a local Rust toolchain; see
+Linux glibc (x64/arm64), Linux musl such as Alpine (x64/arm64), and Windows
+(x64/arm64) as platform packages (`kh-lang-<platform>`) that npm installs
+automatically through `optionalDependencies`. Every other platform needs a
+local Rust toolchain; see
 [Build from source](#build-from-source).
 
 ## Quick start
