@@ -20,7 +20,7 @@ bindings (`src/index.rs`, napi-rs) published to npm as `kh-lang`. Global standar
 ## Banned patterns (codebase-as-memory)
 The codebase is the memory future AI sessions imitate. When a bad pattern, footgun, or recurring workaround is found, do not stack workarounds — fix the root cause, enforce a deterministic lint/clippy/test check where possible, and add the pattern here (imported by `CLAUDE.md`) so it is permanently banned:
 - `unwrap()`, `expect()`, `panic!()`, or unchecked indexing in non-test Rust code (surface structured `ERR_KH_*` N-API errors instead of panicking across FFI).
-- Deep-cloning the 33,895-entry embedded dictionary in new code (use `&'static Dictionary` or a lightweight overlay; `T10` removes the legacy clone in `src/index.rs`).
+- Deep-cloning the ~34k-entry embedded dictionary in new code (use `&'static Dictionary` or a lightweight overlay; `T10` removes the legacy clone in `src/index.rs`).
 - External crates or `napi`/`wasm` types inside `crates/kh-lang-core`.
 - Mutable action tags/branches (`@v4`, `@main`, `@stable`), missing `permissions: {}` or `persist-credentials: false`, or `npm ci` / `npm publish` without `--ignore-scripts` in `.github/workflows/`.
 - JS-length-driven preallocation (`Vec::with_capacity(js_len)`) or prototype-chain option reads (`has_own_property` required) in `src/index.rs`.
