@@ -119,7 +119,7 @@ dependencies = [
 
 [[package]]
 name = "kh-lang"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "kh-lang-core",
  "napi",
@@ -129,7 +129,7 @@ dependencies = [
 
 [[package]]
 name = "kh-lang-core"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "libc"

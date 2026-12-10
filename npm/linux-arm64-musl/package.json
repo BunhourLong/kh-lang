@@ -1,6 +1,6 @@
 {
   "name": "kh-lang-linux-arm64-musl",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "main": "kh-lang.linux-arm64-musl.node",
   "files": [
     "kh-lang.linux-arm64-musl.node"
