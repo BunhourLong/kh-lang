@@ -132,3 +132,7 @@ are unchanged. Jobs past ~30k context are also avoided by keeping briefs tight.
 - `actions/setup-node` v7 sets `package-manager-cache: false` on every `release.yml` job to preserve cache-poisoning hardening (`setup-node` v5+ enables automatic caching by default).
 - `publish` moved to Node 24 (`npm >= 11.5.1`) while keeping `NPM_TOKEN` and the `npm whoami` + `npm owner ls` check until the 3 new T12 platform packages exist on npm and Trusted Publishing is configured on all 9 packages (user decision).
 - Solo-maintainer GitHub repo protections enabled on `BunhourLong/kh-lang` (user decision): `Protect main` ruleset `29203172` (`deletion`, `non_fast_forward`), `Protect release tags` ruleset `29203174` (`refs/tags/v*`: `deletion`, `update`, `non_fast_forward`), Dependabot vulnerability alerts, Dependabot automated security fixes, and Private Vulnerability Reporting.
+
+## 2026-12-10 — T16: WASI fallback stays blocked
+- napi-rs v3 wasm builds need emnapi v2 (`napi-build` exports `emnapi_create_env`), so the wasm package cannot use the stable emnapi 1.x line; v2 is beta only.
+- Under emnapi the binding's trust-boundary guarantees do not hold: `napi_is_*` brand checks use `instanceof` (prototype-based, runs Proxy traps), `napi_get_prototype` sees through Proxies, property descriptors inherit `Object.prototype` (polluted `get` runs), and the UTF-8 encoder mis-joins lone surrogates. Tests are not weakened to fit a WASI build; reopen T16 only when a stable emnapi fixes these upstream.
