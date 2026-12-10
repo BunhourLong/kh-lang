@@ -157,6 +157,14 @@ asciiDigitsToKhmer('ឆ្នាំ 2026') // 'ឆ្នាំ ២០២៦'
 Like the other string APIs, these replace lone UTF-16 surrogates with U+FFFD
 (see [Losslessness and malformed input](#losslessness-and-malformed-input)).
 
+### Module resolution
+
+`package.json` declares an `exports` map, so `import` (ESM), `require` (CJS)
+and TypeScript with `moduleResolution` `NodeNext`, `Node16` or `Bundler` all
+resolve the same entry point and types. Only `kh-lang` and
+`kh-lang/package.json` are importable; deep imports such as `kh-lang/index.js`
+throw `ERR_PACKAGE_PATH_NOT_EXPORTED`.
+
 ### Errors
 
 Inputs are validated in Rust. Invalid values throw an ordinary `Error` with a
