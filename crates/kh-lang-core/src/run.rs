@@ -10,12 +10,16 @@
 //! belongs to the Khmer block `U+1780..U+17FF` (consonants, vowels, signs,
 //! Khmer punctuation and currency), the supplementary Khmer Symbols block
 //! `U+19E0..U+19FF` (lunar dates), or is the zero-width non-joiner `U+200C`, which Khmer
-//! spelling uses to prevent ligatures and which must not be orphaned into a
-//! non-Khmer token. `U+200B` (ZWSP) is intentionally *not* Khmer and not
-//! special-cased here — callers strip it with
+//! spelling uses to prevent ligatures. A joiner (ZWNJ `U+200C` or ZWJ
+//! `U+200D`) shapes the character before it, so [`runs`] keeps it in the run
+//! it follows, whatever that run's kind; only a joiner at the very start of
+//! the text is classified by [`RunKind::of`]. `U+200B` (ZWSP) is intentionally
+//! *not* Khmer and not special-cased here — callers strip it with
 //! [`normalize`](crate::normalize) first.
 
 use std::ops::Range;
+
+use crate::cluster::is_joiner;
 
 /// The script class of a [`Run`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,6 +70,9 @@ pub struct Run {
 
 /// Splits `s` into maximal contiguous [`Run`]s of single-`[RunKind]` class.
 ///
+/// A ZWNJ or ZWJ joins the run it follows, so it never starts a run except
+/// at the start of `s`.
+///
 /// Runs appear in source order, cover the whole input, and concatenate back
 /// to exactly `s`. Empty input yields no runs; the function never panics.
 ///
@@ -86,7 +93,10 @@ pub fn runs(s: &str) -> Vec<Run> {
     let mut start = 0;
     let mut end = 0;
     for (i, c) in s.char_indices() {
-        let next_kind = RunKind::of(c);
+        let next_kind = match kind {
+            Some(this_kind) if is_joiner(c) => this_kind,
+            _ => RunKind::of(c),
+        };
         let next_end = i + c.len_utf8();
         match kind {
             Some(this_kind) if this_kind == next_kind => end = next_end,
@@ -144,6 +154,39 @@ mod tests {
         assert_eq!(out.len(), 2);
         assert_eq!(out[0].kind, RunKind::Khmer);
         assert_eq!(out[0].byte_range, 0..6); // ក = 3 bytes, ZWNJ = 3 bytes
+    }
+
+    #[test]
+    fn joiners_extend_the_run_they_follow() {
+        use RunKind::{Khmer, KhmerDigit, Other};
+        assert_eq!(kinds_and_texts("ក\u{200D}ខ"), vec![(Khmer, "ក\u{200D}ខ")]);
+        assert_eq!(
+            kinds_and_texts("ក\u{200D}x"),
+            vec![(Khmer, "ក\u{200D}"), (Other, "x")]
+        );
+        assert_eq!(
+            kinds_and_texts("១\u{200D}ក"),
+            vec![(KhmerDigit, "១\u{200D}"), (Khmer, "ក")]
+        );
+        // Emoji ZWJ sequences and Persian ZWNJ stay inside their non-Khmer run.
+        assert_eq!(
+            kinds_and_texts("\u{1F468}\u{200D}\u{1F469}"),
+            vec![(Other, "\u{1F468}\u{200D}\u{1F469}")]
+        );
+        assert_eq!(
+            kinds_and_texts("می\u{200C}خواهم"),
+            vec![(Other, "می\u{200C}خواهم")]
+        );
+    }
+
+    #[test]
+    fn leading_joiner_keeps_its_own_kind() {
+        use RunKind::{Khmer, Other};
+        assert_eq!(
+            kinds_and_texts("\u{200D}ពូជ"),
+            vec![(Other, "\u{200D}"), (Khmer, "ពូជ")]
+        );
+        assert_eq!(kinds_and_texts("\u{200C}ក"), vec![(Khmer, "\u{200C}ក")]);
     }
 
     #[test]

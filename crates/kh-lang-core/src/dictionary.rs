@@ -20,10 +20,17 @@
 //!   such words are not filtered here (the parser stays lenient: a stray
 //!   purely-ASCII line would simply be inserted as-is).
 //!
+//! Lookups ignore the joiners ZWNJ `U+200C` and ZWJ `U+200D`: they only
+//! shape rendering and attach to the preceding cluster, so `ស្រលាញ់` also
+//! matches `ស្រលាញ់` followed by a joiner, and words differing only in
+//! joiners are one entry.
+//!
 //! Frequencies feed only the viterbi scorer, which compares log-probabilities
 //! scaled by the total corpus size; see [`crate::matcher`].
 
 use std::sync::OnceLock;
+
+use crate::cluster::is_joiner;
 
 /// Frequency assigned to dictionary lines that carry no usable frequency.
 pub const DEFAULT_FREQ: u32 = 10_000;
@@ -49,14 +56,14 @@ impl Trie {
         }
     }
 
-    /// Sets the frequency of the key spelled by `chars`, returning the
-    /// previous one.
+    /// Sets the frequency of the key spelled by `chars` (joiners skipped),
+    /// returning the previous one.
     fn insert(&mut self, chars: impl Iterator<Item = char>, freq: u32) -> Option<u32> {
         if self.nodes.is_empty() {
             self.nodes.push(TrieNode::default());
         }
         let mut node = 0;
-        for c in chars {
+        for c in chars.filter(|&c| !is_joiner(c)) {
             let fresh = self.nodes.len();
             let current = self.nodes.get_mut(node)?;
             node = match current.children.binary_search_by_key(&c, |&(ch, _)| ch) {
@@ -71,11 +78,11 @@ impl Trie {
         self.nodes.get_mut(node)?.freq.replace(freq)
     }
 
-    /// Walks `chars` from `node`; `None` when `node` is invalid or no key
-    /// continues that way.
+    /// Walks `chars` (joiners skipped) from `node`; `None` when `node` is
+    /// invalid or no key continues that way.
     fn advance(&self, mut node: usize, chars: impl Iterator<Item = char>) -> Option<usize> {
         self.nodes.get(node)?;
-        for c in chars {
+        for c in chars.filter(|&c| !is_joiner(c)) {
             let children = &self.nodes.get(node)?.children;
             let i = children.binary_search_by_key(&c, |&(ch, _)| ch).ok()?;
             node = children.get(i)?.1;
@@ -210,8 +217,10 @@ impl Dictionary {
 
     /// Inserts (or replaces) one word with the given frequency.
     ///
-    /// The frequency total used by the viterbi scorer is kept up to date
-    /// automatically.
+    /// Joiners (ZWNJ `U+200C`, ZWJ `U+200D`) are dropped from the key, so a
+    /// joiner-only word stores the empty word and a joiner-spelled duplicate
+    /// replaces the plain word. The frequency total used by the viterbi
+    /// scorer is kept up to date automatically.
     pub fn insert(&mut self, word: &str, freq: u32) {
         self.backward.insert(word.chars().rev(), freq);
         match self.forward.insert(word.chars(), freq) {
@@ -255,7 +264,8 @@ impl Dictionary {
     }
 
     /// Returns `true` when some stored word starts with `prefix` (including
-    /// `prefix` itself). The empty prefix matches any non-empty dictionary.
+    /// `prefix` itself), ignoring joiners. The empty (or joiner-only) prefix
+    /// matches any non-empty dictionary.
     ///
     /// # Examples
     ///
@@ -395,12 +405,19 @@ impl TrieView<'_> {
         }
     }
 
-    /// Extends `cursor` by `chars`.
+    /// Extends `cursor` by one cluster's `chars`. A joiner-only cluster (a
+    /// joiner with nothing before it) is never part of a word.
     pub(crate) fn advance(
         &self,
         cursor: PrefixCursor,
         chars: impl Iterator<Item = char> + Clone,
     ) -> PrefixCursor {
+        if chars.clone().all(is_joiner) {
+            return PrefixCursor {
+                base: None,
+                overlay: None,
+            };
+        }
         PrefixCursor {
             base: cursor
                 .base
@@ -525,6 +542,27 @@ mod tests {
         }
         assert_eq!(d.freq("ខ្ញុំ"), Some(30_168));
         assert_eq!(d.freq("ស្រលាញ់"), Some(557));
+    }
+
+    #[test]
+    fn embedded_entries_have_no_joiners() {
+        // Lookups skip joiners, so a joiner-spelled duplicate would silently
+        // override the plain word's frequency. build-dict.mjs strips them.
+        for line in include_str!("../data/khmer.lbdict.txt").lines() {
+            assert!(!line.contains(['\u{200C}', '\u{200D}']), "{line:?}");
+        }
+        assert_eq!(Dictionary::embedded().freq("ពូជ"), Some(782));
+    }
+
+    #[test]
+    fn lookups_ignore_joiners() {
+        let mut d = Dictionary::new();
+        d.insert("ក\u{200C}ខ", 5);
+        assert_eq!(d.freq("កខ"), Some(5));
+        assert_eq!(d.freq("ក\u{200D}ខ\u{200C}"), Some(5));
+        d.insert("កខ", 7);
+        assert_eq!((d.len(), d.freq("ក\u{200C}ខ")), (1, Some(7)));
+        assert!(!d.contains("\u{200C}"));
     }
 
     #[test]

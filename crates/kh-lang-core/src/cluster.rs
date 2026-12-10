@@ -11,16 +11,21 @@
 //!
 //! [`clusters`] yields [`Cluster`]s with byte offsets into the input:
 //!
-//! - a coeng always binds to the character that follows it (their pair is kept
-//!   together), transitively stacking consecutive `coeng + base` pairs;
-//! - Khmer combining marks `U+17B4..U+17D1`, `U+17D3` and `U+17DD` attach to
-//!   the cluster that precedes them (or form a lone cluster when nothing
+//! - a coeng binds to a following Khmer letter `U+1780..U+17B3` (consonant or
+//!   independent vowel), transitively stacking consecutive `coeng + letter`
+//!   pairs; before any other character that is not a mark, coeng or joiner
+//!   it ends its cluster;
+//! - Khmer combining marks `U+17B4..U+17D1`, `U+17D3` and `U+17DD`, further
+//!   coengs, and the joiners ZWNJ `U+200C` and ZWJ `U+200D` attach to the
+//!   cluster that precedes them (or form a lone cluster when nothing
 //!   precedes);
 //! - every other character — Khmer base characters, Latin letters, digits,
-//!   whitespace, emoji — is its own single-character cluster.
+//!   whitespace, emoji — starts its own cluster (so `👨` + ZWJ + `👩` yields
+//!   `👨` + ZWJ, then `👩`).
 
 /// A grapheme-safe cluster: a Khmer base character with any stacked coeng
-/// sequences and combining marks, or a single non-clustered character.
+/// sequences, combining marks and joiners, or a single other character with
+/// any joiners that follow it.
 ///
 /// `text` is the byte slice `input[byte_start..byte_end]` of the string the
 /// iterator was created from; byte offsets are UTF-8 boundaries, so they are
@@ -43,6 +48,12 @@ const COENG: char = '\u{17D2}';
 /// binds forward. `U+17D4..U+17DC` (punctuation, currency) are not marks.
 pub(crate) fn is_khmer_mark(c: char) -> bool {
     matches!(c, '\u{17B4}'..='\u{17D1}' | '\u{17D3}' | '\u{17DD}')
+}
+
+/// ZWNJ `U+200C` and ZWJ `U+200D`, which shape the character before them and
+/// so never start a cluster or run unless nothing precedes them.
+pub(crate) fn is_joiner(c: char) -> bool {
+    matches!(c, '\u{200C}' | '\u{200D}')
 }
 
 /// Iterator produced by [`clusters`].
@@ -69,11 +80,15 @@ impl<'a> Iterator for ClusterIter<'a> {
         let start = self.pos;
         let first = s.get(start..)?.chars().next()?;
         let mut end = start + first.len_utf8();
-        // A coeng belongs to the character that follows it, even at the start
-        // of a cluster, so that character (and any further stack) stays here.
+        // A coeng belongs to the Khmer letter that follows it, even at the
+        // start of a cluster, so that letter (and any further stack) stays here.
         let mut after_coeng = first == COENG;
         while let Some(c) = s.get(end..).and_then(|rest| rest.chars().next()) {
-            if after_coeng || is_khmer_mark(c) || c == COENG {
+            if (after_coeng && ('\u{1780}'..='\u{17B3}').contains(&c))
+                || is_khmer_mark(c)
+                || c == COENG
+                || is_joiner(c)
+            {
                 end += c.len_utf8();
                 after_coeng = c == COENG;
             } else {
@@ -154,7 +169,7 @@ mod tests {
 
     #[test]
     fn trailing_coeng_binds_forward() {
-        // ្hand at the end, so it stacks with what precedes without a base.
+        // A coeng at the end stacks with what precedes it, without a base.
         assert_eq!(texts("ក្"), vec!["ក្"]);
     }
 
@@ -204,6 +219,33 @@ mod tests {
         assert_eq!(texts("\u{17D2}\u{17D2}ក"), vec!["\u{17D2}\u{17D2}ក"]);
         assert_eq!(texts("\u{17D2}កខ"), vec!["\u{17D2}ក", "ខ"]);
         assert_eq!(texts("\u{17D2}"), vec!["\u{17D2}"]);
+    }
+
+    #[test]
+    fn joiners_attach_to_the_preceding_cluster() {
+        assert_eq!(texts("ខ្ញុំ\u{200C}ស្រលាញ់"), vec!["ខ្ញុំ\u{200C}", "ស្រ", "លា", "ញ់"]);
+        assert_eq!(texts("ក\u{200D}ខ"), vec!["ក\u{200D}", "ខ"]);
+        assert_eq!(texts("ក\u{200D}\u{200C}ខ"), vec!["ក\u{200D}\u{200C}", "ខ"]);
+        assert_eq!(texts("ក្\u{200C}ខ"), vec!["ក្\u{200C}", "ខ"]);
+    }
+
+    #[test]
+    fn leading_joiner_is_own_cluster() {
+        assert_eq!(texts("\u{200D}ពូជ"), vec!["\u{200D}", "ពូ", "ជ"]);
+        assert_eq!(texts("\u{200C}ក"), vec!["\u{200C}", "ក"]);
+    }
+
+    #[test]
+    fn coeng_binds_only_to_a_following_khmer_letter() {
+        assert_eq!(texts("ក្ ខ"), vec!["ក្", " ", "ខ"]);
+        assert_eq!(texts("ក្a"), vec!["ក្", "a"]);
+        assert_eq!(texts("ក្។"), vec!["ក្", "។"]);
+        assert_eq!(texts("ក្១"), vec!["ក្", "១"]);
+        assert_eq!(texts("\u{17D2} ក"), vec!["\u{17D2}", " ", "ក"]);
+        // Independent vowels are letters too: the dictionary spells អម្ឫត.
+        assert_eq!(texts("អម្ឫត"), vec!["អ", "ម្ឫ", "ត"]);
+        // Marks and further coengs still attach after a coeng.
+        assert_eq!(texts("ក្ា"), vec!["ក្ា"]);
     }
 
     #[test]

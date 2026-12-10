@@ -30,6 +30,15 @@ test('clusters is lossless and keeps stacked glyphs together', () => {
   assert.deepEqual(clusters('😀👍🏽'), ['😀', '👍', '🏽'])
 })
 
+test('clusters bind coeng only to a following Khmer letter and joiners backward', () => {
+  assert.deepEqual(clusters('ក្ ខ'), ['ក្', ' ', 'ខ'])
+  assert.deepEqual(clusters('ក្a'), ['ក្', 'a'])
+  assert.deepEqual(clusters('ខ្ញុំ\u200Cស'), ['ខ្ញុំ\u200C', 'ស'])
+  assert.deepEqual(clusters('ក\u200Dខ'), ['ក\u200D', 'ខ'])
+  assert.deepEqual(clusters('\u200Dក'), ['\u200D', 'ក'])
+  assert.deepEqual(clusters('👨\u200D👩'), ['👨\u200D', '👩'])
+})
+
 test('khmerDigitsToAscii and asciiDigitsToKhmer map only digits', () => {
   assert.equal(khmerDigitsToAscii('០១២៣៤៥៦៧៨៩'), '0123456789')
   assert.equal(asciiDigitsToKhmer('0123456789'), '០១២៣៤៥៦៧៨៩')

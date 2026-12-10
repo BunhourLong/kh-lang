@@ -8,9 +8,12 @@ const srcDir = process.argv[2] ?? "scripts/data-source";
 const out = process.argv[3] ?? "crates/kh-lang-core/data/khmer.lbdict.txt";
 
 // A single Khmer token: has Khmer, no ZWSP, ASCII or spaces. Segmentation looks
-// up single cluster runs, so mixed-entry noise would never match.
+// up single cluster runs, so mixed-entry noise would never match. Lookups skip
+// ZWNJ/ZWJ, so entries must not contain them (a joiner-spelled duplicate would
+// override the plain word's frequency).
+const JOINERS = /[\u200C\u200D]/gu;
 const isEntry = (word) =>
-  /[\u1780-\u17FF\u19E0-\u19FF\u200C]/u.test(word) && !/[\s\p{Zs}\u200B\x00-\x7F]/u.test(word);
+  /[\u1780-\u17FF\u19E0-\u19FF]/u.test(word) && !/[\s\p{Zs}\u200B-\u200D\x00-\x7F]/u.test(word);
 
 const freq = new Map();
 for (const f of readdirSync(srcDir).filter((n) => n.endsWith(".txt"))) {
@@ -18,7 +21,9 @@ for (const f of readdirSync(srcDir).filter((n) => n.endsWith(".txt"))) {
   for (const line of text.split("\n")) {
     const line0 = line.replace(/\r$/, "");
     if (!line0) continue;
-    const [word, f] = line0.split("\t");
+    const [raw, f] = line0.split("\t");
+    // SIL data has a few joiners (TD.txt, villages.txt); keep the bare word.
+    const word = raw.replace(JOINERS, "");
     if (!word) continue;
     const n = Number.parseInt(f, 10) || 1;
     freq.set(word, Math.max(freq.get(word) ?? 0, n));

@@ -196,6 +196,48 @@ test('OOV diacritics and Khmer digits segment exactly with exact offsets', () =>
   }
 })
 
+test('joiners stay attached to the preceding cluster', () => {
+  const ZWJ = '\u200D'
+  const ZWNJ = '\u200C'
+  const cases = [
+    [`ខ្ញុំ${ZWNJ}ស្រលាញ់`, [`ខ្ញុំ${ZWNJ}`, 'ស្រលាញ់']],
+    [`ខ្ញុំ${ZWJ}ស្រលាញ់`, [`ខ្ញុំ${ZWJ}`, 'ស្រលាញ់']],
+    // A joiner after a multi-cluster word keeps the dictionary match.
+    [`ស្រលាញ់${ZWNJ}ខ្ញុំ`, [`ស្រលាញ់${ZWNJ}`, 'ខ្ញុំ']],
+    [`ស្រលាញ់${ZWJ}ខ្ញុំ`, [`ស្រលាញ់${ZWJ}`, 'ខ្ញុំ']],
+    [`ភ្នំពេញ${ZWNJ}`, [`ភ្នំពេញ${ZWNJ}`]],
+    [`ភ្នំ${ZWNJ}ពេញ`, [`ភ្នំ${ZWNJ}ពេញ`]],
+    [`ក${ZWJ}x`, [`ក${ZWJ}`, 'x']],
+    [`១${ZWJ}ពូជ`, [`១${ZWJ}`, 'ពូជ']],
+    // A leading joiner has nothing to attach to and stays its own token.
+    [`${ZWJ}ពូជ`, [ZWJ, 'ពូជ']],
+    [`${ZWNJ}ពូជ`, [ZWNJ, 'ពូជ']],
+    // Non-Khmer joiner sequences are untouched.
+    ['👨\u200D👩', ['👨\u200D👩']],
+    [`می${ZWNJ}خواهم`, [`می${ZWNJ}خواهم`]],
+  ]
+  for (const mode of MODES) {
+    const segmenter = new Segmenter({ mode })
+    for (const [text, expected] of cases) {
+      const tokens = segmenter.segment(text)
+      assert.deepEqual(tokenTexts(tokens), expected, `${text} (${mode})`)
+      assertTokenInvariants(text, tokens)
+    }
+  }
+  const segmenter = new Segmenter()
+  assert.equal(segmenter.insertZwsp(`ខ្ញុំ${ZWNJ}ស្រលាញ់`), `ខ្ញុំ${ZWNJ}${ZWSP}ស្រលាញ់`)
+  assert.equal(segmenter.insertZwsp(`ស្រលាញ់${ZWNJ}ខ្ញុំ`), `ស្រលាញ់${ZWNJ}${ZWSP}ខ្ញុំ`)
+  // Never break right after a ZWJ, which asks to join with what follows.
+  assert.equal(segmenter.insertZwsp(`ខ្ញុំ${ZWJ}ស្រលាញ់`), `ខ្ញុំ${ZWJ}ស្រលាញ់`)
+})
+
+test('a stray coeng does not swallow non-Khmer text', () => {
+  for (const mode of MODES) {
+    assert.deepEqual(segment('ខ្ញុំក\u17D2 abc', { mode }), ['ខ្ញុំ', 'ក\u17D2', ' abc'])
+    assert.deepEqual(segment('ក\u17D2។', { mode }), ['ក\u17D2', '។'])
+  }
+})
+
 test('insertZwsp skips closing signs but separates words and Khmer digits', () => {
   const segmenter = new Segmenter()
   const cases = [
