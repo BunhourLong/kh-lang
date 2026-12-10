@@ -1,0 +1,19 @@
+# This word list is part of kh-lang (MIT) and is maintained separately from SIL khmerlbdict.
+# Comments refer to sentence IDs in test/fixtures/real-khmer.mjs.
+
+# tech-01, tech-10
+ស្មាតហ្វូន
+# tech-02
+អនឡាញ
+# tech-03
+ឌីជីថល
+# tech-04
+អ៊ីមែល
+# tech-05
+ស្កេន
+# tech-06, tech-11
+វីដេអូ
+# tech-11
+ទាញយក
+# abbr-09
+បណ្ណ

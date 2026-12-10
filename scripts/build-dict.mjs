@@ -1,4 +1,4 @@
-// Merges SIL khmerlbdict word-frequency files into a single sorted dictionary.
+// Merges SIL khmerlbdict word-frequency files and the kh-lang supplement.
 // Source: https://github.com/silnrsi/khmerlbdict (MIT) — files under src/*.txt
 // Usage: node scripts/build-dict.mjs <sources-dir> [out-file]
 import { readFileSync, writeFileSync, readdirSync } from "node:fs";
@@ -6,6 +6,11 @@ import { join } from "node:path";
 
 const srcDir = process.argv[2] ?? "scripts/data-source";
 const out = process.argv[3] ?? "crates/kh-lang-core/data/khmer.lbdict.txt";
+
+// A single Khmer token: has Khmer, no ZWSP, ASCII or spaces. Segmentation looks
+// up single cluster runs, so mixed-entry noise would never match.
+const isEntry = (word) =>
+  /[\u1780-\u17FF\u19E0-\u19FF\u200C]/u.test(word) && !/[\s\p{Zs}\u200B\x00-\x7F]/u.test(word);
 
 const freq = new Map();
 for (const f of readdirSync(srcDir).filter((n) => n.endsWith(".txt"))) {
@@ -20,13 +25,18 @@ for (const f of readdirSync(srcDir).filter((n) => n.endsWith(".txt"))) {
   }
 }
 
+const supplement = new URL("../crates/kh-lang-core/data/supplement.txt", import.meta.url);
+for (const line of readFileSync(supplement, "utf8").split("\n")) {
+  const word = line.trim();
+  if (!word || word.startsWith("#")) continue;
+  if (!isEntry(word)) throw new Error(`invalid supplement entry: ${JSON.stringify(line)}`);
+  // Keep SIL frequencies. Supplement words have no measured frequency.
+  if (!freq.has(word)) freq.set(word, 1);
+}
+
 const kept = [];
 for (const [word, n] of freq) {
-  // Keep a word only if it is a single Khmer token: non-empty, no ZWSP, no
-  // ASCII letters/digits, no spaces. Segmentation looks up single clusters
-  // runs, so mixed-entry noise would never match and only bloats the package.
-  if (!/[\u1780-\u17FF\u19E0-\u19FF\u200C]/u.test(word)) continue;
-  if (/[\s\p{Zs}\u200B\x00-\x7F]/u.test(word)) continue;
+  if (!isEntry(word)) continue;
   kept.push([word, n]);
 }
 kept.sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));

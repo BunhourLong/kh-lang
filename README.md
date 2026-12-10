@@ -206,6 +206,13 @@ segmenter.segment('ស្រលាញ់ភ្នំពេញ').map((token) => t
 
 The embedded dictionary still works after adding custom words.
 
+## Segmentation evaluation
+
+The [real Khmer fixture](test/fixtures/real-khmer.mjs) contains 60 original
+sentences with curated gold word boundaries covering news, chat, technology, numbers and
+abbreviations. `npm test` checks losslessness and reports word-boundary F1 by
+genre for both segmentation modes.
+
 ## Benchmarks
 
 Measured on an Apple M5 (10 cores, 16 GB), macOS 26.6.2, Node.js v26.13.0,
@@ -255,6 +262,11 @@ For development, `npm run build:debug` builds without optimizations. The core
 crate lives in `crates/kh-lang-core` and has no external dependencies; the
 napi-rs glue is in `src/index.rs`.
 
+From the repository root, run `bash scripts/fetch-dict.sh` to fetch the pinned
+SIL sources into `scripts/data-source/` and rebuild the embedded dictionary with
+the [kh-lang supplement](crates/kh-lang-core/data/supplement.txt); after that,
+`node scripts/build-dict.mjs` rebuilds it offline.
+
 ## ភាសាខ្មែរ
 
 `kh-lang` គឺជាបណ្ណាល័យបំបែកពាក្យខ្មែរសម្រាប់ Node.js ដែលសរសេរដោយ Rust។
@@ -278,6 +290,7 @@ console.log(segment(text))
 
 MIT © 2026 BunhourLong. See [LICENSE](LICENSE).
 
-The embedded dictionary comes from the SIL Khmer Line Breaking Dictionary
-(`khmerlbdict`) and is used under the MIT license; see
-[`crates/kh-lang-core/licenses/khmerlbdict-LICENSE`](crates/kh-lang-core/licenses/khmerlbdict-LICENSE).
+The embedded dictionary uses the SIL Khmer Line Breaking Dictionary
+(`khmerlbdict`) under its
+[MIT license](crates/kh-lang-core/licenses/khmerlbdict-LICENSE). The kh-lang
+supplement is project-owned and covered by the project's [MIT license](LICENSE).

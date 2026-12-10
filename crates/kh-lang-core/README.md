@@ -3,8 +3,8 @@
 Pure-Rust Khmer text segmentation with **zero dependencies**: dictionary-based
 word segmentation (bidirectional maximal matching or Viterbi), grapheme-safe
 Khmer clusters, lossless sentence splitting, Khmer/ASCII digit conversion and
-ZWSP insertion for display. The SIL Khmer dictionary (33,895 entries) is
-embedded, so there is nothing to download or configure.
+ZWSP insertion for display. The SIL Khmer dictionary plus a small kh-lang
+supplement (33,903 entries) is embedded, so there is nothing to download or configure.
 
 It is the core of the [`kh-lang`](https://www.npmjs.com/package/kh-lang)
 Node.js package.
@@ -32,6 +32,7 @@ Minimum supported Rust version: 1.88.
 
 ## License
 
-MIT (see [`LICENSE`](LICENSE)). The embedded dictionary comes from the SIL Khmer Line Breaking Dictionary
-(`khmerlbdict`) and is used under the MIT license; see
-[`licenses/khmerlbdict-LICENSE`](licenses/khmerlbdict-LICENSE).
+MIT (see [`LICENSE`](LICENSE)). The embedded dictionary uses the SIL Khmer Line Breaking Dictionary
+(`khmerlbdict`) under the MIT license; see
+[`licenses/khmerlbdict-LICENSE`](licenses/khmerlbdict-LICENSE). The kh-lang
+supplement (`data/supplement.txt`) is project-owned and covered by `LICENSE`.
