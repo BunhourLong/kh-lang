@@ -112,8 +112,11 @@ stable code:
 
 - `ERR_KH_OPTIONS` — unknown mode or malformed options.
 - `ERR_KH_WORDS` — empty/whitespace-only word, a word longer than 256
-  characters (Unicode code points), a word containing tab, CR, or LF, or a
-  non-finite, non-positive, or out-of-range frequency.
+  characters (Unicode code points), a word containing tab, CR, or LF, a
+  non-finite, non-positive, or out-of-range frequency, or more than 100,000
+  custom words or 1,000,000 custom-word characters in total for one
+  `Segmenter` (constructor and every `.addWords()` call combined; re-adding
+  a word counts again).
 
 ## Modes
 

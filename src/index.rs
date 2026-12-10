@@ -158,6 +158,7 @@ pub fn normalize(text: String) -> String {
 #[napi]
 pub struct Segmenter {
     inner: CoreSegmenter,
+    budget: WordBudget,
 }
 
 #[napi]
@@ -171,12 +172,13 @@ impl Segmenter {
         env: Env,
         #[napi(ts_arg_type = "SegmenterOptions | null | undefined")] options: Option<Unknown<'_>>,
     ) -> Result<Self> {
-        let (mode, extras) = parse_segmenter_options(&env, options)?;
+        let mut budget = WordBudget::default();
+        let (mode, extras) = parse_segmenter_options(&env, options, &mut budget)?;
         let mut inner = CoreSegmenter::builder().mode(mode).build();
         for (word, freq) in extras {
             inner.add_word_with_freq(&word, freq);
         }
-        Ok(Self { inner })
+        Ok(Self { inner, budget })
     }
 
     /// Segments `text` into contiguous, lossless [`Token`]s with UTF-16
@@ -228,12 +230,15 @@ impl Segmenter {
         this: This<'env>,
         words: Unknown<'_>,
     ) -> Result<This<'env>> {
-        let parsed = parse_words(&env, words, Status::Words, "words")?;
-        // Validate every addition before touching the receiver.
+        // Validate every addition (and charge a copy of the budget) before
+        // touching the receiver.
+        let mut budget = self.budget;
+        let parsed = parse_words(&env, words, Status::Words, "words", &mut budget)?;
         let additions = extras_from_words(parsed)?;
         for (word, freq) in additions {
             self.inner.add_word_with_freq(&word, freq);
         }
+        self.budget = budget;
         Ok(this)
     }
 }
@@ -253,6 +258,7 @@ fn parse_segment_options(env: &Env, options: Option<Unknown<'_>>) -> Result<kh_l
 fn parse_segmenter_options(
     env: &Env,
     options: Option<Unknown<'_>>,
+    budget: &mut WordBudget,
 ) -> Result<(kh_lang_core::Mode, Vec<(String, u32)>)> {
     let Some(options) = options else {
         return Ok((kh_lang_core::Mode::default(), Vec::new()));
@@ -261,7 +267,7 @@ fn parse_segmenter_options(
     let mode = parse_mode(&object)?
         .map(kh_lang_core::Mode::from)
         .unwrap_or_default();
-    let extras = match parse_dictionary(env, &object)? {
+    let extras = match parse_dictionary(env, &object, budget)? {
         Some(words) => extras_from_words(words)?,
         None => Vec::new(),
     };
@@ -583,7 +589,11 @@ fn parse_mode_value(mode: &str) -> Result<SegmentMode> {
 }
 
 /// Reads the optional `dictionary` property from an options object.
-fn parse_dictionary(env: &Env, object: &Object<'_>) -> Result<Option<ParsedWords>> {
+fn parse_dictionary(
+    env: &Env,
+    object: &Object<'_>,
+    budget: &mut WordBudget,
+) -> Result<Option<ParsedWords>> {
     // Only own properties count: an inherited `Object.prototype.dictionary`
     // must not inject an option.
     if !object
@@ -598,7 +608,9 @@ fn parse_dictionary(env: &Env, object: &Object<'_>) -> Result<Option<ParsedWords
         .flatten();
     match dictionary {
         None => Ok(None),
-        Some(dictionary) => parse_words(env, dictionary, Status::Options, "`dictionary`").map(Some),
+        Some(dictionary) => {
+            parse_words(env, dictionary, Status::Options, "`dictionary`", budget).map(Some)
+        }
     }
 }
 
@@ -615,7 +627,13 @@ enum ParsedWords {
 /// Arrays are distinguished from plain objects with a real array conversion
 /// (an object cannot be read as a JavaScript array), so `[1, 2]` is never
 /// mistaken for the frequency object `{"0": 1, "1": 2}`.
-fn parse_words(env: &Env, value: Unknown<'_>, status: Status, label: &str) -> Result<ParsedWords> {
+fn parse_words(
+    env: &Env,
+    value: Unknown<'_>,
+    status: Status,
+    label: &str,
+    budget: &mut WordBudget,
+) -> Result<ParsedWords> {
     let value_type = value
         .get_type()
         .map_err(|error| Error::new(status, format!("invalid {label}: {error}")))?;
@@ -658,7 +676,7 @@ fn parse_words(env: &Env, value: Unknown<'_>, status: Status, label: &str) -> Re
             match array.get::<String>(index).map_err(entry_error)? {
                 // Validate before retaining the next copy: an array repeating
                 // one huge string must not accumulate native copies.
-                Some(word) => words.push(validate_word(word)?),
+                Some(word) => words.push(validate_word(word, budget)?),
                 None => {
                     return Err(Error::new(status, format!("missing {label} entry {index}")));
                 }
@@ -706,7 +724,7 @@ fn parse_words(env: &Env, value: Unknown<'_>, status: Status, label: &str) -> Re
             .and_then(|name| name.into_utf8())
             .and_then(|name| name.into_owned())
             .map_err(invalid(status, label))?;
-        frequencies.push((validate_word(name)?, frequency));
+        frequencies.push((validate_word(name, budget)?, frequency));
     }
     Ok(ParsedWords::Frequencies(frequencies))
 }
@@ -731,12 +749,47 @@ fn extras_from_words(words: ParsedWords) -> Result<Vec<(String, u32)>> {
 /// longest embedded dictionary entry is 30 characters.
 const MAX_WORD_CHARS: usize = 256;
 
-/// Rejects empty, whitespace-only, line-breaking, or overlong words.
-fn validate_word(word: String) -> Result<String> {
+/// Most custom words one `Segmenter` accepts across its constructor and all
+/// `addWords` calls; with [`MAX_CUSTOM_CHARS`] this bounds the custom trie
+/// memory (about 250 B per character) and wide-node insertion time.
+const MAX_CUSTOM_WORDS: usize = 100_000;
+
+/// Most custom-word characters one `Segmenter` accepts in total.
+const MAX_CUSTOM_CHARS: usize = 1_000_000;
+
+/// Custom words and characters already charged to one `Segmenter`.
+///
+/// shortcut: re-adding an existing word (e.g. to update its frequency) is
+/// charged again; track distinct words if callers hit the limit that way.
+#[derive(Clone, Copy, Default)]
+struct WordBudget {
+    words: usize,
+    chars: usize,
+}
+
+impl WordBudget {
+    /// Charges one word of `chars` characters, failing past either limit.
+    fn charge(&mut self, chars: usize) -> Result<()> {
+        self.words += 1;
+        self.chars += chars;
+        if self.words > MAX_CUSTOM_WORDS || self.chars > MAX_CUSTOM_CHARS {
+            return Err(words_error(format!(
+                "a Segmenter accepts at most {MAX_CUSTOM_WORDS} custom words and \
+                 {MAX_CUSTOM_CHARS} custom-word characters in total"
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// Rejects empty, whitespace-only, line-breaking, or overlong words, and
+/// charges accepted words to `budget`.
+fn validate_word(word: String, budget: &mut WordBudget) -> Result<String> {
     if word.trim().is_empty() {
         return Err(words_error("word must not be empty or whitespace-only"));
     }
-    if word.chars().nth(MAX_WORD_CHARS).is_some() {
+    let chars = word.chars().take(MAX_WORD_CHARS + 1).count();
+    if chars > MAX_WORD_CHARS {
         return Err(words_error(format!(
             "word must be at most {MAX_WORD_CHARS} characters"
         )));
@@ -749,6 +802,7 @@ fn validate_word(word: String) -> Result<String> {
             "word must not contain tab, carriage return, or newline",
         ));
     }
+    budget.charge(chars)?;
     Ok(word)
 }
 

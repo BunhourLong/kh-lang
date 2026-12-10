@@ -167,6 +167,36 @@ test('an overlong word is rejected before later entries are read', () => {
   }
 })
 
+test('custom words share a per-Segmenter budget of 100000 words', () => {
+  const segmenter = new Segmenter({ dictionary: Array(50_000).fill('a') })
+  segmenter.addWords(Array(50_000).fill('a'))
+  const before = segmenter.segment(CUSTOM_WORD)
+  assertThrowsCode(() => segmenter.addWords([CUSTOM_WORD]), 'ERR_KH_WORDS')
+  assert.deepEqual(segmenter.segment(CUSTOM_WORD), before)
+  assertThrowsCode(() => new Segmenter({ dictionary: Array(100_001).fill('a') }), 'ERR_KH_WORDS')
+
+  // The budget is charged while parsing, so later entries are never read.
+  let reads = 0
+  const words = Object.defineProperty(Array(100_001).fill('a'), 100_001, {
+    get: () => {
+      reads += 1
+      return 'a'
+    },
+  })
+  assertThrowsCode(() => new Segmenter().addWords(words), 'ERR_KH_WORDS')
+  assert.equal(reads, 0)
+})
+
+test('custom words share a per-Segmenter budget of 1000000 characters', () => {
+  // 3906 * 256 + 64 = 1000000 characters.
+  const segmenter = new Segmenter({ dictionary: Array(3906).fill('a'.repeat(256)) })
+  // A failed call must not spend budget: its 64 characters stay available.
+  assertThrowsCode(() => segmenter.addWords({ ['a'.repeat(64)]: 5, b: 0 }), 'ERR_KH_WORDS')
+  segmenter.addWords({ ['a'.repeat(64)]: 5 })
+  assertThrowsCode(() => segmenter.addWords(['a']), 'ERR_KH_WORDS')
+  assertThrowsCode(() => new Segmenter().addWords(Array(3907).fill('a'.repeat(256))), 'ERR_KH_WORDS')
+})
+
 test('invalid frequencies throw ERR_KH_WORDS', () => {
   for (const frequency of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 32]) {
     assertThrowsCode(
