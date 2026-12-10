@@ -9,7 +9,7 @@
 //!
 //! The pipeline is:
 //!
-//! 1. [`runs`](crate::run::runs) splits the input into Khmer, Khmer-digit and
+//! 1. [`runs`] splits the input into Khmer, Khmer-digit and
 //!    non-Khmer stretches.
 //! 2. Every non-Khmer stretch becomes exactly one [`Token`] (whitespace,
 //!    Latin, digits, emoji, ZWSP, BOM, ...), and so does every stretch of
