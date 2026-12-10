@@ -103,9 +103,13 @@ Allowed files: `Cargo.toml`, `bench/*` (new), `README.md`, and version bump file
 
 ## Milestone v0.3.0 — Platform reach, ecosystem & cohesive APIs
 
-### T12 v0.3.0-musl-win-arm64-and-wasm
+### T12 v0.3.0-musl-win-arm64 (WASM moved to T16)
 Allowed files: `package.json`, `npm/*`, `.github/workflows/{ci,release}.yml`, `index.js`, `index.d.ts`, `README.md`.
 1. Add Linux musl (`x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`), Windows ARM64 (`aarch64-pc-windows-msvc`), and WASM/edge fallback (`wasm32-wasi`) targets with CI/release builds and smoke tests.
+
+### T16 wasm32-wasi-fallback (deferred from T12, 2026-12-10)
+Allowed files: same as T12, plus `src/index.rs` if needed to make the WASI binding pass.
+1. Add the napi-rs `wasm32-wasip1-threads` target (`kh-lang-wasm32-wasi`) only once the WASI binding passes the full `node --test` suite with `NAPI_RS_FORCE_WASI=error`, CI runs that full suite (not just a smoke test), and its emnapi runtime dependencies are a stable (non-beta) release.
 
 ### T13 v0.3.0-crates-io-and-js-api
 Allowed files: `crates/kh-lang-core/{Cargo.toml,README.md,src/*}`, `src/index.rs`, `package.json`, `index.d.ts`, `test/*.test.mjs`, `README.md`, and version bump files for `v0.3.0`.

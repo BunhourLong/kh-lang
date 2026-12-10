@@ -11,11 +11,12 @@
 | T8 v0.1.1-core-correctness | done | 4aba07c | — |
 | T9 v0.1.1-js-validation-and-release | done (pushed & tagged v0.1.1) | 567e485, 45779a2, 4358724 | — |
 | T10 v0.2.0-dictionary-overlay-and-prefix-lookup | done | 1d4081a | — |
-| T11 v0.2.0-release-profile-and-benchmarks | done (local, not pushed/tagged; pre-push audit passed) | a19ed86, ee1c4b0, 75be0c0, cdc2a4c | — |
-| T12 v0.3.0-musl-win-arm64-and-wasm | todo | — | queued for v0.3.0 (after v0.2.0) |
-| T13 v0.3.0-crates-io-and-js-api | todo | — | blocked on T12 |
+| T11 v0.2.0-release-profile-and-benchmarks | done (pushed & tagged v0.2.0; all 6 pkgs live @0.2.0) | a19ed86, ee1c4b0, 75be0c0, cdc2a4c | — |
+| T12 v0.3.0-musl-win-arm64 | done (local, not pushed; WASM split to T16) | 6f933b3 | — |
+| T13 v0.3.0-crates-io-and-js-api | todo | — | — |
 | T14 v0.4.0-real-world-corpus-and-dict | todo | — | queued for v0.4.0 (after v0.3.0) |
 | T15 v0.4.0-oss-governance-and-oidc | todo | — | blocked on T14 |
+| T16 wasm32-wasi-fallback | todo | — | WASI binding fails 5/49 tests (emnapi); emnapi runtime is beta |
 
 Verified at T4: 50 unit + 9 doctests green; fmt/clippy clean; independent tester
 losslessness checks on Khmer, mixed Latin/digits/emoji, and ZWSP inputs passed.
@@ -73,4 +74,7 @@ Audit fix (`75be0c0`, local, 2026-12-10; user chose fix now with a 256-character
 Second pre-push audit (Opus 5.5, `effort: high`, `4358724..729df4d`): 75be0c0 holds; 2 confirmed low findings (F1 no total custom-word bound, F2 O(fanout) trie insertion). User chose budget only; fixed in `cdc2a4c` (100,000 words / 1,000,000 chars per `Segmenter`, `ERR_KH_WORDS`), reproduced first by failing tests. Verified after the final edit: fmt, clippy, `cargo test --workspace` (0 + 71 + 11), `npm test` (49/49), `tsc --noEmit`; `index.js`/`index.d.ts` unchanged. Fresh Codex GPT-6.2 Sol (`reasoningEffort: high`) review APPROVE; its 1 NIT (budget rollback test) applied.
 Workflow rule changed (`729df4d`, user request): commit verified work without asking; push/tag only on user request, after the pre-push audit passes; run that audit as soon as unpushed commits are ready.
 Third pre-push audit (Opus 5.5, `effort: high`, `4358724..f0993ba`): `0 confirmed findings`; 75be0c0 and cdc2a4c verified (re-entrant `addWords` budget bypass blocked by napi-rs borrow check). Non-blocking notes: one 256-char custom word makes 200k-cluster `segment` take ~3 s bimm / ~6 s viterbi (linear, not a regression); re-entrant calls from `addWords` getters throw napi-rs `InvalidArg` rather than `ERR_KH_*` (pre-existing).
-Next: push + tag `v0.2.0` when the user asks; after that, `T12`.
+v0.2.0 released (2026-12-10, user request): pushed `main` and tag `v0.2.0` at 692113b; Release run `48437439857` passed (5 builds, publish with provenance); npm `latest` reads 0.2.0.
+Verified at T12 (`6f933b3`, local): adds `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`, `aarch64-pc-windows-msvc` (napi targets, `npm/` platform packages, CI musl job running the full suite in Alpine via `docker run`, `windows-11-arm` in the CI node matrix, release `build-musl` job and win-arm64 build matrix entry, publish waits on both). After the final edit: fmt, clippy, `cargo test --workspace` (0 + 71 + 11), `npm test` (49/49), `tsc --noEmit`, YAML parse, actionlint (Docker) 0 findings, `npm pack --dry-run` unchanged 6 files, `index.js`/`index.d.ts` regenerate identically. Writer Opus 5.5 (`claudeAgent_2`, `effort: high`; one resume after a usage limit) built both musl targets locally in node:20-alpine (49/49); win-arm64 never built locally, CI is its first run. WASM dropped by user decision (forced WASI binding failed 5/49: Proxy/exotic-object option validation, `Object.prototype.get` running during brand checks, lone surrogate decoded as U+10000; emnapi 2.0.0-beta.3 runtime dep) and queued as T16. Fresh Codex GPT-6.2 Sol (`reasoningEffort: high`) review REQUEST_CHANGES: BLOCKING "root can go live while a new platform package's first version is staged" judged not a regression (npm install still exits 0 with unavailable optional deps, verified; only the 3 new platforms stay unusable until the user approves the staged packages, as today), and gating root on `npm view` would fail on registry lag; NIT floating `apk`/`rustup stable` in Alpine accepted (matches other jobs' floating `stable`).
+v0.3.0 release note: the 3 new platform packages' first versions will be staged by npm; approve them on npmjs.com (Staged Packages) after the release run.
+Next: pre-push `security-audit` of `origin/main..HEAD` (workflows changed, so plus `github-actions-hardening`); then `T13`.
