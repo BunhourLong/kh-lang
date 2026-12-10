@@ -143,15 +143,26 @@ jobs:
         run: |
           set -euo pipefail
           ver="$(node -p "require('./package.json').version")"
+          me="$(npm whoami)"
           for dir in npm/*/; do
             pkg="$(node -e "console.log(require(process.argv[1]).name)" "./${dir}package.json")"
             pv="$(node -e "console.log(require(process.argv[1]).version)" "./${dir}package.json")"
             main="$(node -e "console.log(require(process.argv[1]).main)" "./${dir}package.json")"
             test "$pv" = "$ver" || { echo "::error::$pkg version $pv does not match root $ver"; exit 1; }
             test -f "${dir}${main}" || { echo "::error::missing binary ${dir}${main}"; exit 1; }
-            if test "$(npm view "$pkg@$ver" version 2>/dev/null || true)" = "$ver"; then
+            # The skips below trust registry state, so they apply only to a name verified as
+            # ours: otherwise a squatted name would be skipped yet still wired into the root.
+            # If the owner lookup fails (new name or transient error), fall through to
+            # `npm publish`, which cannot publish over someone else's package.
+            owned=false
+            if owners="$(npm owner ls "$pkg" 2>/dev/null)"; then
+              printf '%s\n' "$owners" | awk -v me="$me" '($1 "") == me { found = 1 } END { exit !found }' \
+                || { echo "::error::$pkg exists on npm but is not owned by $me"; exit 1; }
+              owned=true
+            fi
+            if $owned && test "$(npm view "$pkg@$ver" version 2>/dev/null || true)" = "$ver"; then
               echo "::notice::$pkg@$ver already published, skipping"
-            elif test "$(npm view "$pkg" dist-tags.latest 2>/dev/null || true)" = "0.0.0-stage"; then
+            elif $owned && test "$(npm view "$pkg" dist-tags.latest 2>/dev/null || true)" = "0.0.0-stage"; then
               echo "::notice::$pkg has a staged publish (0.0.0-stage) awaiting npm approval, skipping"
             else
               npm publish "$dir" --ignore-scripts --access public --provenance
