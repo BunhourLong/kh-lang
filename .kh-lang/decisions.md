@@ -120,3 +120,8 @@ are unchanged. Jobs past ~30k context are also avoided by keeping briefs tight.
 - `split_sentences`: `។`/`៕` always terminate; ASCII `.!?` runs terminate only before whitespace, ZWSP, end of text or a Khmer non-digit character (`3.14`, `១២.៥០`, `example.com` stay whole); closing quotes/brackets and trailing whitespace/ZWSP attach to the preceding sentence. `ល។` ("etc.") splits by design: a bigram exception would also hit real sentence ends such as `ពេល។`.
 - napi's `.d.ts` generator corrupts some Khmer combining marks in `///` docs on `#[napi]` items (shifts them by -0xA0 into U+1700..U+177F); keep such text out of those docs. `test/api.test.mjs` enforces it.
 - The `exports` map blocks deep imports (`kh-lang/index.js`); accepted for 0.3.0 under 0.x semver.
+
+## T14 — dictionary supplement layer (2026-12-10)
+- Project-owned words live in `crates/kh-lang-core/data/supplement.txt` (MIT, part of kh-lang), never mixed into the SIL source files; `scripts/build-dict.mjs` merges them into the embedded `khmer.lbdict.txt` at build time, so the runtime still reads one file and the core stays unchanged.
+- A supplement word must be a real Khmer word that the real-Khmer fixture shows SIL lacks, cited by fixture id; `test/real-khmer.test.mjs` enforces that every supplement word is embedded and appears in a gold token. Supplement words get frequency 1 and never override SIL frequencies.
+- Gold convention (user decision): Khmer-digit numbers keep internal separators as one token (`៧:៣០`, `៥,៥០០`), matching maximal ASCII runs such as `8:15`.
