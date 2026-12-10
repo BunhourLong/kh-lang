@@ -123,7 +123,7 @@ Allowed files: `crates/kh-lang-core/{Cargo.toml,README.md,src/*}`, `src/index.rs
 ## Milestone v0.4.0 — Real-world corpus, OSS governance & OIDC release
 
 ### T14 v0.4.0-real-world-corpus-and-dict
-Allowed files: `test/fixtures/real-khmer.mjs` (new), `test/real-khmer.test.mjs` (new), `scripts/build-dict.mjs`, `data/*`, `README.md`.
+Allowed files: `test/fixtures/real-khmer.mjs` (new), `test/real-khmer.test.mjs` (new), `scripts/build-dict.mjs`, `crates/kh-lang-core/data/*`, `README.md`.
 1. Add a curated real-world Khmer evaluation fixture (news, colloquial text, modern tech/loanwords, dates/prices, abbreviations) and a clean dictionary supplement layer separated from upstream SIL `khmerlbdict`.
 
 ### T15 v0.4.0-oss-governance-and-oidc

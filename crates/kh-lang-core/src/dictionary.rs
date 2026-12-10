@@ -180,8 +180,7 @@ impl Dictionary {
     #[must_use]
     pub fn embedded() -> &'static Dictionary {
         static EMBEDDED: OnceLock<Dictionary> = OnceLock::new();
-        EMBEDDED
-            .get_or_init(|| Dictionary::from_text(include_str!("../../../data/khmer.lbdict.txt")))
+        EMBEDDED.get_or_init(|| Dictionary::from_text(include_str!("../data/khmer.lbdict.txt")))
     }
 
     /// Parses `word\tfreq` lines (see the [module docs](self) for the exact,

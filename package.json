@@ -31,7 +31,7 @@
     "index.d.ts",
     "README.md",
     "LICENSE",
-    "licenses"
+    "crates/kh-lang-core/licenses/khmerlbdict-LICENSE"
   ],
   "napi": {
     "binaryName": "kh-lang",

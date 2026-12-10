@@ -11,7 +11,7 @@ const here = dirname(fileURLToPath(import.meta.url))
 const root = join(here, '..')
 
 const dictionary = new Set(
-  readFileSync(join(root, 'data', 'khmer.lbdict.txt'), 'utf8')
+  readFileSync(join(root, 'crates', 'kh-lang-core', 'data', 'khmer.lbdict.txt'), 'utf8')
     .split('\n')
     .map((line) => line.split('\t')[0])
     .filter(Boolean),

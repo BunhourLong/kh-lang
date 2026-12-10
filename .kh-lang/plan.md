@@ -3,7 +3,7 @@
 ## Architecture decisions (append to decisions.md; subagents reference, never edit)
 - D1: Workspace: root Cargo.toml = napi glue crate (crate type cdylib, napi-rs v3);
   pure core at `crates/kh-lang-core`. Glue only translates — no segmentation logic there.
-- D2: Core embeds dict via `include_str!("../../data/khmer.lbdict.txt")`; parse once
+- D2: Core embeds dict via `include_str!("../data/khmer.lbdict.txt")` (crate-local `crates/kh-lang-core/data/` since T13); parse once
   lazily into `HashMap<String, u32>` (word → freq); entries with whitespace/ASCII were
   filtered at build time. Malformed lines skipped.
 - D3: Pipeline: `normalize` (NFC, drop ZWSP U+200B, drop BOM, unify common Khmer

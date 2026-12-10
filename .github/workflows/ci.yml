@@ -115,7 +115,7 @@ jobs:
             'index.d.ts',
             'README.md',
             'LICENSE',
-            'licenses/khmerlbdict-LICENSE',
+            'crates/kh-lang-core/licenses/khmerlbdict-LICENSE',
           ]) {
             if (!files.includes(required)) {
               throw new Error(`missing required file: ${required}`)

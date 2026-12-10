@@ -221,4 +221,4 @@ MIT © 2026 BunhourLong. See [LICENSE](LICENSE).
 
 The embedded dictionary comes from the SIL Khmer Line Breaking Dictionary
 (`khmerlbdict`) and is used under the MIT license; see
-[`licenses/khmerlbdict-LICENSE`](licenses/khmerlbdict-LICENSE).
+[`crates/kh-lang-core/licenses/khmerlbdict-LICENSE`](crates/kh-lang-core/licenses/khmerlbdict-LICENSE).

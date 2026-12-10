@@ -7,7 +7,8 @@ bindings (`src/index.rs`, napi-rs) published to npm as `kh-lang`. Global standar
 ## Stack & layout
 - Rust core crate `crates/kh-lang-core`: pure, no napi/wasm types, no external deps.
 - napi glue crate at repo root (`Cargo.toml` + `src/index.rs`): translation only.
-- `data/khmer.lbdict.txt`: embedded dictionary (SIL khmerlbdict, MIT — see `licenses/`).
+- `crates/kh-lang-core/data/khmer.lbdict.txt`: embedded dictionary (SIL khmerlbdict, MIT — see
+  `crates/kh-lang-core/licenses/`).
 - `scripts/build-dict.mjs`: rebuilds the dictionary from `scripts/data-source/`.
 - Toolchain: `export PATH="$HOME/.cargo/bin:$PATH"` (rustup stable).
 

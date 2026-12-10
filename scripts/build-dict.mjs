@@ -5,7 +5,7 @@ import { readFileSync, writeFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
 const srcDir = process.argv[2] ?? "scripts/data-source";
-const out = process.argv[3] ?? "data/khmer.lbdict.txt";
+const out = process.argv[3] ?? "crates/kh-lang-core/data/khmer.lbdict.txt";
 
 const freq = new Map();
 for (const f of readdirSync(srcDir).filter((n) => n.endsWith(".txt"))) {

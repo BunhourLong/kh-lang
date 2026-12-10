@@ -57,7 +57,7 @@ test('index.d.ts documents the public surface and is listed in package.json', ()
   assert.equal(pkg.types, 'index.d.ts')
   assert.ok(pkg.files.includes('index.js'))
   assert.ok(pkg.files.includes('index.d.ts'))
-  assert.ok(pkg.files.includes('licenses'))
+  assert.ok(pkg.files.includes('crates/kh-lang-core/licenses/khmerlbdict-LICENSE'))
 })
 
 test('constructor dictionary arrays add words without replacing embedded ones', () => {

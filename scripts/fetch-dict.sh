@@ -10,5 +10,5 @@ for f in seafreq KHOV KHSV DFD HC TD names places villages; do
   curl -fsSL "$base/$f.txt" -o "data-source/$f.txt"
   echo "fetched $f.txt"
 done
-curl -fsSL "https://raw.githubusercontent.com/silnrsi/khmerlbdict/${commit}/LICENSE" -o ../licenses/khmerlbdict-LICENSE
-node build-dict.mjs
+curl -fsSL "https://raw.githubusercontent.com/silnrsi/khmerlbdict/${commit}/LICENSE" -o ../crates/kh-lang-core/licenses/khmerlbdict-LICENSE
+node build-dict.mjs data-source ../crates/kh-lang-core/data/khmer.lbdict.txt
