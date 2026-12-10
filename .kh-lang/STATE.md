@@ -17,6 +17,15 @@
 | T14 v0.4.0-real-world-corpus-and-dict | done (local, not pushed) | 4ffe339, 5d91b76 | — |
 | T15 v0.4.0-oss-governance-and-oidc | done (local, not pushed; OIDC cutover deferred until 9 npm pkgs exist and Trusted Publishing enabled) | ebb1b88, f391c7a | OIDC cutover waits on reserving 3 npm names and enabling Trusted Publishing on npmjs.com |
 | T16 wasm32-wasi-fallback | blocked (re-checked 2026-12-10, no code changes) | — | napi-build >=2.4 needs emnapi v2 (beta.6 only); under beta.6 the WASI binding fails 6/65 tests, 2 not fixable in `src/index.rs` |
+| T17 lint-enforce-panic-ban | queued | — | — |
+| T18 js-input-errors-and-enum-types | queued | — | — |
+| T19 core-joiner-and-coeng-edges | queued | — | after T17 |
+| T20 core-numbers-and-abbreviations | queued | — | after T19 |
+| T21 core-oov-run-merge | queued | — | after T20 (measured; may close as reverted) |
+| T22 intl-segmenter-comparison | queued | — | after T20 |
+| T23 ci-msrv-and-api-checks | queued | — | — |
+| T24 release-crates-io-trusted-publishing | queued | — | waits on manual first `cargo publish -p kh-lang-core` (v0.3.0) and T23 |
+| T25 wasm-bindgen-browser-package | queued | — | design exploration; package name/target need user decision |
 
 Verified at T4: 50 unit + 9 doctests green; fmt/clippy clean; independent tester
 losslessness checks on Khmer, mixed Latin/digits/emoji, and ZWSP inputs passed.
@@ -90,3 +99,4 @@ Verified at T15 (`ebb1b88`, `f391c7a`, local, 2026-12-10): upgraded `.github/wor
 Pre-push audit (Opus 5.5, `effort: high`, `security-audit` + `github-actions-hardening`, `692113b..2046bab`): `0 confirmed findings` across T15 diff (`845dc25..2046bab`), both complete workflows, governance docs, and live GitHub repo settings (rulesets `29203172`/`29203174`, alerts, security fixes, private vulnerability reporting, default token `read`). 5 non-blocking info notes (repo `sha_pinning_required: false`, tag creation open to write users [owner-only today], `dtolnay/rust-toolchain` pre-existing SHA, older-line `latest` dist-tag risk, planned `NPM_TOKEN`+`id-token` overlap until OIDC cutover).
 Next: push/tag/publish v0.3.0 at `9bce70d` on user request after reserving the 3 npm names, push `main` (audited through `HEAD`), then enable npm Trusted Publishing on all 9 packages and perform the OIDC cutover.
 T16 re-check (2026-12-10, writer Opus 5.5 `effort: high`, BLOCKED, tree left at `1ac9ac8`): emnapi 1.11.3 is now stable, but `napi-build` 2.6.0 (locked) and 2.7.0 export `emnapi_create_env`/`emnapi_delete_env` (`napi-build-2.6.0/src/wasi.rs:352`, verified), which only emnapi v2 (`2.0.0-beta.6`) provides; linking against 1.11.3 fails (`symbol exported via --export not found: emnapi_create_env`). Under beta.6, `NAPI_RS_FORCE_WASI=error` fails 6/65 tests: null-proto `Date` and hostile Proxy traps (`napi_is_*` use `instanceof`; partly fixable in `is_branded`), Proxy accepted without `getBuiltinModule` (`napi_get_prototype` sees the target; not detectable in pure JS), polluted `Object.prototype.get` (emnapi `emnapiDefineProperty` builds `{}` descriptors), lone surrogates (emnapi UTF-8 encoder; fixable via UTF-16 reads). Native gates on the clean tree: fmt, clippy, `cargo test --workspace` 99 passed, `npm test` 65/65, `tsc --noEmit`. Reopen when emnapi v2 is stable and fixes slot-based `napi_is_*`, null-prototype descriptors and surrogate encoding; the `getBuiltinModule` Proxy test would then need a user decision on native-only scope.
+Queued 2026-12-10 (milestone v0.5.0 in `tasks.md`, from a 4-agent research pass): T17..T25. Next runnable: T17.
