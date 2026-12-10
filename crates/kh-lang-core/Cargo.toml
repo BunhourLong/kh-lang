@@ -3,7 +3,12 @@ name = "kh-lang-core"
 version = "0.2.0"
 edition = "2024"
 rust-version = "1.88"
-description = "Pure-Rust Khmer text segmentation core: normalization, grapheme clusters, script runs."
+description = "Zero-dependency Khmer text segmentation: words, grapheme clusters, sentences, digit conversion."
 license = "MIT"
+repository = "https://github.com/BunhourLong/kh-lang"
+homepage = "https://github.com/BunhourLong/kh-lang"
+readme = "README.md"
+keywords = ["khmer", "segmentation", "tokenizer", "word-break", "nlp"]
+categories = ["text-processing", "internationalization"]
 
 [dependencies]

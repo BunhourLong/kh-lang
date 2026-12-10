@@ -52,3 +52,8 @@ pub use normalizer::normalize;
 pub use run::{Run, RunKind, runs};
 pub use segmenter::{Mode, Segmenter, SegmenterBuilder, Token};
 pub use sentence::split_sentences;
+
+// Runs the README example as a doctest so it cannot drift from the API.
+#[doc = include_str!("../README.md")]
+#[cfg(doctest)]
+pub struct ReadmeDoctests;

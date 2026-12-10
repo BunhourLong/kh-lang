@@ -67,6 +67,12 @@ test('index.d.ts documents the public surface and is listed in package.json', ()
   assert.ok(pkg.files.includes('crates/kh-lang-core/licenses/khmerlbdict-LICENSE'))
 })
 
+test('the kh-lang-core crate ships the project LICENSE unchanged', () => {
+  // Cargo only packages files inside the crate directory, so the crate keeps a copy.
+  const crateLicense = readFileSync(join(root, 'crates', 'kh-lang-core', 'LICENSE'), 'utf8')
+  assert.equal(crateLicense, readFileSync(join(root, 'LICENSE'), 'utf8'))
+})
+
 test('constructor dictionary arrays add words without replacing embedded ones', () => {
   const segmenter = new Segmenter({ dictionary: [CUSTOM_WORD] })
 
