@@ -2,7 +2,7 @@
 name = "kh-lang"
 version = "0.2.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.88"
 description = "Node.js bindings for the kh-lang Khmer word segmentation core."
 license = "MIT"
 publish = false
