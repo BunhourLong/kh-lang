@@ -15,6 +15,17 @@ path = "src/index.rs"
 members = ["crates/kh-lang-core"]
 resolver = "3"
 
+# Enforces the AGENTS.md panic ban in non-test code; clippy.toml exempts tests.
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+unreachable = "deny"
+
+[lints]
+workspace = true
+
 [dependencies]
 kh-lang-core = { path = "crates/kh-lang-core" }
 napi = { version = "3", features = ["napi8"] }

@@ -19,7 +19,7 @@ bindings (`src/index.rs`, napi-rs) published to npm as `kh-lang`. Global standar
 
 ## Banned patterns (codebase-as-memory)
 The codebase is the memory future AI sessions imitate. When a bad pattern, footgun, or recurring workaround is found, do not stack workarounds — fix the root cause, enforce a deterministic lint/clippy/test check where possible, and add the pattern here (imported by `CLAUDE.md`) so it is permanently banned:
-- `unwrap()`, `expect()`, `panic!()`, or unchecked indexing in non-test Rust code (surface structured `ERR_KH_*` N-API errors instead of panicking across FFI).
+- `unwrap()`, `expect()`, `panic!()`, `unreachable!()`, or unchecked indexing in non-test Rust code (surface structured `ERR_KH_*` N-API errors instead of panicking across FFI). Clippy-enforced in both crates by `[workspace.lints.clippy]` in `Cargo.toml` (`unwrap_used`, `expect_used`, `panic`, `unreachable`, `indexing_slicing`); `clippy.toml` exempts `#[test]` and `#[cfg(test)]` code from all but `unreachable`. `&str` byte slicing (`&s[a..b]`) in non-test code is banned too but review-enforced until test modules opt out of `clippy::string_slice`, which has no `clippy.toml` test exemption. Helpers in `tests/*.rs` outside `#[test]` need a file-level `#![allow(...)]`.
 - Deep-cloning the ~34k-entry embedded dictionary in new code (use `&'static Dictionary` or a lightweight overlay; `T10` removes the legacy clone in `src/index.rs`).
 - External crates or `napi`/`wasm` types inside `crates/kh-lang-core`.
 - Mutable action tags/branches (`@v4`, `@main`, `@stable`), missing `permissions: {}` or `persist-credentials: false`, or `npm ci` / `npm publish` without `--ignore-scripts` in `.github/workflows/`.

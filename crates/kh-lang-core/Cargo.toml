@@ -11,4 +11,7 @@ readme = "README.md"
 keywords = ["khmer", "segmentation", "tokenizer", "word-break", "nlp"]
 categories = ["text-processing", "internationalization"]
 
+[lints]
+workspace = true
+
 [dependencies]
