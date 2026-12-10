@@ -1,5 +1,10 @@
 # kh-lang
 
+[![CI](https://github.com/BunhourLong/kh-lang/actions/workflows/ci.yml/badge.svg)](https://github.com/BunhourLong/kh-lang/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/kh-lang.svg)](https://www.npmjs.com/package/kh-lang)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![SLSA provenance](https://img.shields.io/badge/SLSA_provenance-npm-brightgreen.svg)](https://www.npmjs.com/package/kh-lang)
+
 Khmer word segmentation for Node.js, powered by a pure-Rust core.
 
 `kh-lang` splits Khmer text into words without losing characters: for
@@ -285,6 +290,12 @@ console.log(segment(text))
 បញ្ចូលពាក្យទាំងអស់គ្នាវិញ អ្នកនឹងទទួលបានអត្ថបទដើមដូចដើម។ អ្នកក៏អាច
 ប្រើ `Segmenter` ដើម្បីបន្ថែមពាក្យថ្មីៗ និងជ្រើសរើសរបៀបបំបែក `viterbi`
 បានផងដែរ។
+
+## Changelog, contributing and security
+
+See [CHANGELOG.md](CHANGELOG.md) for release notes and
+[CONTRIBUTING.md](CONTRIBUTING.md) to contribute. Report vulnerabilities
+privately as described in [SECURITY.md](SECURITY.md).
 
 ## License
 
