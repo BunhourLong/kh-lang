@@ -174,11 +174,15 @@ throw `ERR_PACKAGE_PATH_NOT_EXPORTED`.
 
 ### Errors
 
-Inputs are validated in Rust. Invalid values throw an ordinary `Error` with a
-stable code:
+Inputs are validated in Rust. Invalid values throw an error with a stable
+`code`:
 
-- `ERR_KH_OPTIONS` — unknown mode or malformed options.
-- `ERR_KH_WORDS` — empty/whitespace-only word, a word longer than 256
+- `ERR_KH_INPUT` (`TypeError`) — a text argument that is not a primitive
+  string, including `null`, `undefined`, a missing argument and boxed
+  `new String(...)` objects. Objects are never coerced, so no `toString` or
+  `valueOf` runs.
+- `ERR_KH_OPTIONS` (`Error`) — unknown mode or malformed options.
+- `ERR_KH_WORDS` (`Error`) — empty/whitespace-only word, a word longer than 256
   characters (Unicode code points), a word containing tab, CR, or LF, a
   non-finite, non-positive, or out-of-range frequency, or more than 100,000
   custom words or 1,000,000 custom-word characters in total for one

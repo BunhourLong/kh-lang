@@ -18,8 +18,8 @@ use std::collections::HashMap;
 use kh_lang_core::dictionary::DEFAULT_FREQ;
 use kh_lang_core::{Segmenter as CoreSegmenter, Token as CoreToken};
 use napi::bindgen_prelude::{
-    Array, Either, FnArgs, Function, JsObjectValue, KeyCollectionMode, KeyConversion, KeyFilter,
-    Object, This, Unknown, ValueType,
+    Array, Either, FnArgs, FromNapiValue, Function, JsObjectValue, KeyCollectionMode,
+    KeyConversion, KeyFilter, Object, This, Unknown, ValueType,
 };
 use napi::{Env, Error, JsGlobal, JsValue};
 use napi_derive::napi;
@@ -34,6 +34,8 @@ pub enum Status {
     Options,
     /// An invalid custom word or frequency.
     Words,
+    /// A text argument that is not a primitive string.
+    Input,
 }
 
 impl AsRef<str> for Status {
@@ -41,6 +43,7 @@ impl AsRef<str> for Status {
         match self {
             Status::Options => "ERR_KH_OPTIONS",
             Status::Words => "ERR_KH_WORDS",
+            Status::Input => "ERR_KH_INPUT",
         }
     }
 }
@@ -56,6 +59,31 @@ fn options_error(message: impl Into<String>) -> Error<Status> {
 /// Builds an [`ERR_KH_WORDS`](Status::Words) error.
 fn words_error(message: impl Into<String>) -> Error<Status> {
     Error::new(Status::Words, message.into())
+}
+
+/// Reads a JavaScript text argument, accepting only primitive strings.
+///
+/// Anything else, boxed `String` objects included, throws a `TypeError` with
+/// code [`ERR_KH_INPUT`](Status::Input) without running user code.
+fn text_arg(env: &Env, value: Unknown<'_>) -> Result<String> {
+    let value_type = value
+        .get_type()
+        .map_err(|error| Error::new(Status::Input, format!("invalid text: {error}")))?;
+    if value_type == ValueType::String {
+        // SAFETY: `value` is a string from this `env`; this is the conversion
+        // napi applies to `String` parameters (lone surrogates become U+FFFD).
+        return unsafe { String::from_napi_value(env.raw(), value.raw()) }
+            .map_err(|error| Error::new(Status::Input, format!("invalid text: {error}")));
+    }
+    // `ValueType` displays as `Null`, `Number`, ...; match JS `typeof` casing.
+    let message = format!(
+        "text must be a string, got {}",
+        value_type.to_string().to_lowercase()
+    );
+    // napi throws a returned error as a plain `Error`; throwing the `TypeError`
+    // first makes napi rethrow it. If that fails, the coded `Error` is thrown.
+    let _ = env.throw_type_error(&message, Some(Status::Input.as_ref()));
+    Err(Error::new(Status::Input, message))
 }
 
 /// Segmentation algorithm.
@@ -156,9 +184,10 @@ impl From<CoreToken> for Token {
 #[napi]
 pub fn segment(
     env: Env,
-    text: String,
+    #[napi(ts_arg_type = "string")] text: Unknown<'_>,
     #[napi(ts_arg_type = "SegmentOptions | null | undefined")] options: Option<Unknown<'_>>,
 ) -> Result<Vec<String>> {
+    let text = text_arg(&env, text)?;
     let mode = parse_segment_options(&env, options)?;
     let segmenter = CoreSegmenter::builder().mode(mode).build();
     Ok(segmenter
@@ -173,8 +202,9 @@ pub fn segment(
 /// All other characters, including Khmer combining marks, are preserved
 /// unchanged and never reordered.
 #[napi]
-pub fn normalize(text: String) -> String {
-    kh_lang_core::normalize(&text).into_owned()
+pub fn normalize(env: Env, #[napi(ts_arg_type = "string")] text: Unknown<'_>) -> Result<String> {
+    let text = text_arg(&env, text)?;
+    Ok(kh_lang_core::normalize(&text).into_owned())
 }
 
 /// Splits `text` into grapheme-safe Khmer clusters.
@@ -186,24 +216,34 @@ pub fn normalize(text: String) -> String {
 /// several code points comes back as several clusters. Joining the result
 /// reproduces `text`.
 #[napi]
-pub fn clusters(text: String) -> Vec<String> {
-    kh_lang_core::clusters(&text)
+pub fn clusters(
+    env: Env,
+    #[napi(ts_arg_type = "string")] text: Unknown<'_>,
+) -> Result<Vec<String>> {
+    let text = text_arg(&env, text)?;
+    Ok(kh_lang_core::clusters(&text)
         .map(|cluster| cluster.text.to_owned())
-        .collect()
+        .collect())
 }
 
 /// Replaces Khmer digits `០`–`៩` (`U+17E0..U+17E9`) with ASCII `0`–`9`;
 /// every other character is unchanged.
 #[napi]
-pub fn khmer_digits_to_ascii(text: String) -> String {
-    kh_lang_core::khmer_digits_to_ascii(&text)
+pub fn khmer_digits_to_ascii(
+    env: Env,
+    #[napi(ts_arg_type = "string")] text: Unknown<'_>,
+) -> Result<String> {
+    Ok(kh_lang_core::khmer_digits_to_ascii(&text_arg(&env, text)?))
 }
 
 /// Replaces ASCII digits `0`–`9` with Khmer digits `០`–`៩`
 /// (`U+17E0..U+17E9`); every other character is unchanged.
 #[napi]
-pub fn ascii_digits_to_khmer(text: String) -> String {
-    kh_lang_core::ascii_digits_to_khmer(&text)
+pub fn ascii_digits_to_khmer(
+    env: Env,
+    #[napi(ts_arg_type = "string")] text: Unknown<'_>,
+) -> Result<String> {
+    Ok(kh_lang_core::ascii_digits_to_khmer(&text_arg(&env, text)?))
 }
 
 /// Splits `text` into sentences. Joining the result reproduces `text`; no
@@ -225,11 +265,15 @@ pub fn ascii_digits_to_khmer(text: String) -> String {
 /// splits mid-sentence; it is not special-cased because words such as `ពេល`
 /// also end in `ល` before a real sentence end.
 #[napi]
-pub fn split_sentences(text: String) -> Vec<String> {
-    kh_lang_core::split_sentences(&text)
+pub fn split_sentences(
+    env: Env,
+    #[napi(ts_arg_type = "string")] text: Unknown<'_>,
+) -> Result<Vec<String>> {
+    let text = text_arg(&env, text)?;
+    Ok(kh_lang_core::split_sentences(&text)
         .into_iter()
         .map(str::to_owned)
-        .collect()
+        .collect())
 }
 
 /// A reusable Khmer word segmenter with an optional mode and custom words.
@@ -265,12 +309,18 @@ impl Segmenter {
     /// Segments `text` into contiguous, lossless [`Token`]s with UTF-16
     /// offsets.
     #[napi]
-    pub fn segment(&self, text: String) -> Vec<Token> {
-        self.inner
+    pub fn segment(
+        &self,
+        env: Env,
+        #[napi(ts_arg_type = "string")] text: Unknown<'_>,
+    ) -> Result<Vec<Token>> {
+        let text = text_arg(&env, text)?;
+        Ok(self
+            .inner
             .segment(&text)
             .into_iter()
             .map(Token::from)
-            .collect()
+            .collect())
     }
 
     /// Alias for [`Segmenter::segment`].
@@ -278,12 +328,18 @@ impl Segmenter {
     /// Both methods return identical `Token[]` values; `split` exists for API
     /// compatibility.
     #[napi]
-    pub fn split(&self, text: String) -> Vec<Token> {
-        self.inner
+    pub fn split(
+        &self,
+        env: Env,
+        #[napi(ts_arg_type = "string")] text: Unknown<'_>,
+    ) -> Result<Vec<Token>> {
+        let text = text_arg(&env, text)?;
+        Ok(self
+            .inner
             .segment(&text)
             .into_iter()
             .map(Token::from)
-            .collect()
+            .collect())
     }
 
     /// Segments `text` and inserts U+200B ZWSP between adjacent Khmer words.
@@ -291,8 +347,12 @@ impl Segmenter {
     /// Removing the inserted ZWSP restores the input; pre-existing ZWSP are
     /// preserved.
     #[napi]
-    pub fn insert_zwsp(&self, text: String) -> String {
-        self.inner.insert_zwsp(&text)
+    pub fn insert_zwsp(
+        &self,
+        env: Env,
+        #[napi(ts_arg_type = "string")] text: Unknown<'_>,
+    ) -> Result<String> {
+        Ok(self.inner.insert_zwsp(&text_arg(&env, text)?))
     }
 
     /// Adds custom words in place and returns `this` (the same `Segmenter`

@@ -4,7 +4,16 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import { runInNewContext } from 'node:vm'
-import { SegmentMode, Segmenter, normalize, segment } from '../index.js'
+import {
+  SegmentMode,
+  Segmenter,
+  asciiDigitsToKhmer,
+  clusters,
+  khmerDigitsToAscii,
+  normalize,
+  segment,
+  splitSentences,
+} from '../index.js'
 import { tokenTexts } from './helpers.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -111,6 +120,50 @@ test('addWords is additive, chains, and returns a Segmenter', () => {
   assert.deepEqual(tokenTexts(chained.segment(CUSTOM_WORD)), [CUSTOM_WORD])
   assert.deepEqual(tokenTexts(chained.segment(OTHER_CUSTOM_WORD)), [OTHER_CUSTOM_WORD])
   assert.deepEqual(tokenTexts(chained.segment('ខ្ញុំ')), ['ខ្ញុំ'])
+})
+
+test('non-string text throws a TypeError with code ERR_KH_INPUT', () => {
+  const segmenter = new Segmenter()
+  const entryPoints = {
+    segment: (text) => segment(text),
+    normalize: (text) => normalize(text),
+    clusters: (text) => clusters(text),
+    splitSentences: (text) => splitSentences(text),
+    khmerDigitsToAscii: (text) => khmerDigitsToAscii(text),
+    asciiDigitsToKhmer: (text) => asciiDigitsToKhmer(text),
+    'Segmenter#segment': (text) => segmenter.segment(text),
+    'Segmenter#split': (text) => segmenter.split(text),
+    'Segmenter#insertZwsp': (text) => segmenter.insertZwsp(text),
+  }
+  let coerced = false
+  const stringLike = {
+    toString() {
+      coerced = true
+      return 'x'
+    },
+  }
+  // Boxed strings are rejected like any other object: only primitive strings
+  // are accepted, so no user `toString`/`valueOf` ever runs.
+  const invalid = [null, undefined, 1, 0n, true, Symbol('x'), {}, [], stringLike, new String('x'), () => 'x']
+  for (const [name, call] of Object.entries(entryPoints)) {
+    for (const value of invalid) {
+      assert.throws(
+        () => call(value),
+        (error) => {
+          assert.ok(error instanceof TypeError, name)
+          assert.equal(error.code, 'ERR_KH_INPUT', name)
+          assert.match(error.message, /\btext\b/, name)
+          return true
+        },
+        `${name}(${typeof value})`,
+      )
+    }
+  }
+  assert.throws(() => segment(), { code: 'ERR_KH_INPUT', name: 'TypeError' })
+  assert.throws(() => segmenter.segment(), { code: 'ERR_KH_INPUT', name: 'TypeError' })
+  assert.equal(coerced, false)
+  // The receiver stays usable after a rejected call.
+  assert.deepEqual(tokenTexts(segmenter.segment('ខ្ញុំ')), ['ខ្ញុំ'])
 })
 
 test('SegmentMode is a runtime object of the accepted mode strings', () => {

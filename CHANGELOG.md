@@ -30,6 +30,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Every text argument (`segment`, `normalize`, `clusters`, `splitSentences`,
+  the digit converters, and `Segmenter` `.segment()`, `.split()` and
+  `.insertZwsp()`) must be a primitive string. Anything else, including a
+  missing argument and boxed `String` objects, throws a `TypeError` with code
+  `ERR_KH_INPUT` instead of napi's `Error` with code `StringExpected`.
+  **Breaking** for callers that matched `error.code === 'StringExpected'`.
 - GitHub Actions upgraded to Node 24 runtimes, pinned by commit SHA:
   `actions/checkout` v7.0.1, `actions/setup-node` v7.2.0,
   `actions/upload-artifact` v7.0.2 and `actions/download-artifact` v8.0.2.
