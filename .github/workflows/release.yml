@@ -13,7 +13,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Tag matches package.json version
@@ -25,12 +25,13 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 20
+          package-manager-cache: false
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           components: rustfmt, clippy
@@ -58,12 +59,13 @@ jobs:
           - { os: windows-latest, target: x86_64-pc-windows-msvc }
           - { os: windows-11-arm, target: aarch64-pc-windows-msvc }
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 20
+          package-manager-cache: false
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           targets: ${{ matrix.target }}
@@ -72,7 +74,7 @@ jobs:
       - name: Smoke test
         run: |
           node -e "const {segment}=require('./index.js');const s='\u1781\u17D2\u1789\u17BB\u17C6\u179F\u17D2\u179A\u17B6\u179B\u17CB\u1797\u17D2\u1793\u17B6\u17C6\u1796\u17C1\u1789';const w=segment(s);if(!(s.length>0&&w.length>=1&&w.join('')===s))process.exit(1)"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bindings-${{ matrix.target }}
           path: '*.node'
@@ -91,7 +93,7 @@ jobs:
           - { os: ubuntu-22.04, target: x86_64-unknown-linux-musl }
           - { os: ubuntu-22.04-arm, target: aarch64-unknown-linux-musl }
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       # Native build and smoke test inside Alpine on a runner of the same arch.
@@ -113,7 +115,7 @@ jobs:
           npx napi build --platform --release --no-const-enum --target "$TARGET"
           node -e "const b=require('./index.js');const s='ខ្ញុំស្រាល់ភ្នាំពេញ';const w=b.segment(s);if(!(b.__napiBindingTarget==='native'&&s.length>0&&w.length>=1&&w.join('')===s))process.exit(1)"
           SH
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: bindings-${{ matrix.target }}
           path: '*.node'
@@ -126,16 +128,20 @@ jobs:
     permissions:
       contents: read
       id-token: write
+    outputs:
+      root-published: ${{ steps.publish-root.outputs.published }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 20
+          # Node 24 ships npm 11, which supports npm Trusted Publishing (OIDC).
+          node-version: 24
           registry-url: https://registry.npmjs.org
+          package-manager-cache: false
       - run: npm ci --ignore-scripts
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: artifacts
       - run: npm run artifacts
@@ -143,6 +149,10 @@ jobs:
         run: |
           set -euo pipefail
           ver="$(node -p "require('./package.json').version")"
+          tag_args=()
+          case "${ver%%+*}" in
+            *-*) tag_args=(--tag next) ;;
+          esac
           me="$(npm whoami)"
           for dir in npm/*/; do
             pkg="$(node -e "console.log(require(process.argv[1]).name)" "./${dir}package.json")"
@@ -165,24 +175,63 @@ jobs:
             elif $owned && test "$(npm view "$pkg" dist-tags.latest 2>/dev/null || true)" = "0.0.0-stage"; then
               echo "::notice::$pkg has a staged publish (0.0.0-stage) awaiting npm approval, skipping"
             else
-              npm publish "$dir" --ignore-scripts --access public --provenance
+              npm publish "$dir" --ignore-scripts --access public --provenance "${tag_args[@]}"
             fi
           done
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           NPM_CONFIG_PROVENANCE: 'true'
       - name: Publish root package (skip already published)
+        id: publish-root
         run: |
           set -euo pipefail
           ver="$(node -p "require('./package.json').version")"
+          tag_args=()
+          case "${ver%%+*}" in
+            *-*) tag_args=(--tag next) ;;
+          esac
           if test "$(npm view "kh-lang@$ver" version 2>/dev/null || true)" = "$ver"; then
             echo "::notice::kh-lang@$ver already published, skipping"
+            echo "published=true" >> "$GITHUB_OUTPUT"
           elif test "$(npm view "kh-lang" dist-tags.latest 2>/dev/null || true)" = "0.0.0-stage"; then
             echo "::notice::kh-lang has a staged publish (0.0.0-stage) awaiting npm approval, skipping"
+            echo "published=false" >> "$GITHUB_OUTPUT"
           else
             node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json','utf8'));p.optionalDependencies={};for(const e of fs.readdirSync('npm',{withFileTypes:true}).filter(e=>e.isDirectory()).map(e=>e.name).sort()){const m=JSON.parse(fs.readFileSync('npm/'+e+'/package.json','utf8'));p.optionalDependencies[m.name]=p.version;}fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n')"
-            npm publish --ignore-scripts --access public --provenance
+            npm publish --ignore-scripts --access public --provenance "${tag_args[@]}"
+            echo "published=true" >> "$GITHUB_OUTPUT"
           fi
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           NPM_CONFIG_PROVENANCE: 'true'
+
+  # Only this job can write to the repository. It checks out no code and runs
+  # no third-party action: just the runner's preinstalled gh CLI.
+  github-release:
+    name: github-release
+    needs: publish
+    if: needs.publish.outputs.root-published == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Create GitHub release (skip if it exists)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          case "$TAG" in
+            v*) ;;
+            *) echo "::error::refusing to release non-v tag $TAG"; exit 1 ;;
+          esac
+          if gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
+            echo "::notice::release $TAG already exists, skipping"
+            exit 0
+          fi
+          prerelease=()
+          case "${TAG%%+*}" in
+            *-*) prerelease=(--prerelease) ;;
+          esac
+          gh release create "$TAG" -R "$REPO" --verify-tag --title "$TAG" --generate-notes "${prerelease[@]}"
