@@ -91,7 +91,7 @@ Offsets are UTF-16 units, matching `String.prototype.slice` and
 ### Losslessness and malformed input
 
 For well-formed JavaScript strings, `segment`, `Segmenter#segment`,
-`Segmenter#split`, and `insertZwsp` are lossless. Lone or unpaired UTF-16
+`Segmenter#split`, `insertZwsp`, `clusters` and `splitSentences` are lossless. Lone or unpaired UTF-16
 surrogates are not representable in UTF-8, so the napi-rs string conversion
 replaces them with U+FFFD before the Rust core sees them; those code units come
 back as U+FFFD instead of the original value. The library never panics or
@@ -105,6 +105,57 @@ combining marks, is preserved unchanged and never reordered.
 ```js
 normalize('ខ្ញុំ\u200Bស្រលាញ់') // 'ខ្ញុំស្រលាញ់'
 ```
+
+### `clusters(text)`
+
+Returns `string[]`: grapheme-safe Khmer clusters. A coeng (U+17D2) binds to the
+character after it and combining marks attach to the cluster before them, so a
+stacked glyph is never split. Every other character (Latin, digits, whitespace,
+emoji, ZWSP) is its own cluster, one code point each, so a multi-code-point
+emoji comes back as several clusters. `clusters(text).join('') === text`.
+
+```js
+clusters('ស្ត្រី abc') // [ 'ស្ត្រី', ' ', 'a', 'b', 'c' ]
+```
+
+### `splitSentences(text)`
+
+Returns `string[]`: the sentences of `text`. Joining them reproduces `text`, no
+sentence is empty, and `''` returns `[]`.
+
+- A terminator run is a maximal run of `។` (U+17D4), `៕` (U+17D5), `.`, `!`
+  and `?`.
+- Closing quotes and brackets (`"` `'` `)` `]` `”` `’` `»`) directly after the
+  run stay with the sentence.
+- A run containing `។` or `៕` always ends a sentence. A run of only ASCII
+  `.` `!` `?` ends one only when it (plus any closers) is followed by
+  whitespace, U+200B ZWSP, the end of the text, or a Khmer character
+  (U+1780–U+17FF, U+19E0–U+19FF) other than a Khmer digit (U+17E0–U+17E9). So
+  `អ្វី?ខ្ញុំ` splits, while `3.14`, `១២.៥០`, `U.S.A` and `example.com` stay
+  intact.
+- Whitespace and ZWSP after the end attach to the preceding sentence.
+
+Limitation: `។` always ends a sentence, so the abbreviation `ល។` ("etc.")
+splits mid-sentence. It is not special-cased because ordinary words such as
+`ពេល` also end in `ល` before a real sentence end.
+
+```js
+splitSentences('ខ្ញុំទៅផ្សារ។ Pi is 3.14! Yes')
+// [ 'ខ្ញុំទៅផ្សារ។ ', 'Pi is 3.14! ', 'Yes' ]
+```
+
+### `khmerDigitsToAscii(text)` / `asciiDigitsToKhmer(text)`
+
+Convert Khmer digits `០`–`៩` (U+17E0–U+17E9) to ASCII `0`–`9` and back. Every
+other character is unchanged.
+
+```js
+khmerDigitsToAscii('ឆ្នាំ ២០២៦') // 'ឆ្នាំ 2026'
+asciiDigitsToKhmer('ឆ្នាំ 2026') // 'ឆ្នាំ ២០២៦'
+```
+
+Like the other string APIs, these replace lone UTF-16 surrogates with U+FFFD
+(see [Losslessness and malformed input](#losslessness-and-malformed-input)).
 
 ### Errors
 

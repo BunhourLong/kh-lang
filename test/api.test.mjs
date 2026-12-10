@@ -35,9 +35,16 @@ test('package exposes the documented named exports', () => {
 
 test('index.d.ts documents the public surface and is listed in package.json', () => {
   const types = readFileSync(join(root, 'index.d.ts'), 'utf8')
+  // napi's .d.ts generator shifts some Khmer combining marks (U+17D2, U+17C6)
+  // down by 0xA0 into U+1700..U+177F; keep such examples out of `///` docs.
+  assert.doesNotMatch(types, /[ᜀ-᝿]/u, 'mangled Khmer in index.d.ts')
   for (const fragment of [
     'export declare function segment',
     'export declare function normalize',
+    'export declare function clusters',
+    'export declare function splitSentences',
+    'export declare function khmerDigitsToAscii',
+    'export declare function asciiDigitsToKhmer',
     'export declare class Segmenter',
     'export type SegmentMode',
     'export interface SegmenterOptions',

@@ -8,6 +8,8 @@
 //!
 //! - [`segment`] — top-level convenience function returning token texts.
 //! - [`normalize`] — invisible-character cleanup.
+//! - [`clusters`], [`split_sentences`], [`khmer_digits_to_ascii`],
+//!   [`ascii_digits_to_khmer`] — text utilities.
 //! - [`Segmenter`] — reusable segmenter with custom words and token offsets.
 //! - [`Token`], [`SegmentOptions`], [`SegmenterOptions`] — TypeScript shapes.
 
@@ -149,6 +151,61 @@ pub fn segment(
 #[napi]
 pub fn normalize(text: String) -> String {
     kh_lang_core::normalize(&text).into_owned()
+}
+
+/// Splits `text` into grapheme-safe Khmer clusters.
+///
+/// A coeng (`U+17D2`) binds to the character after it and Khmer combining
+/// marks attach to the cluster before them, so a stacked glyph is never
+/// split. Every other character (Latin letters, digits, whitespace, emoji,
+/// ZWSP) is its own cluster, one Unicode code point each, so an emoji made of
+/// several code points comes back as several clusters. Joining the result
+/// reproduces `text`.
+#[napi]
+pub fn clusters(text: String) -> Vec<String> {
+    kh_lang_core::clusters(&text)
+        .map(|cluster| cluster.text.to_owned())
+        .collect()
+}
+
+/// Replaces Khmer digits `០`–`៩` (`U+17E0..U+17E9`) with ASCII `0`–`9`;
+/// every other character is unchanged.
+#[napi]
+pub fn khmer_digits_to_ascii(text: String) -> String {
+    kh_lang_core::khmer_digits_to_ascii(&text)
+}
+
+/// Replaces ASCII digits `0`–`9` with Khmer digits `០`–`៩`
+/// (`U+17E0..U+17E9`); every other character is unchanged.
+#[napi]
+pub fn ascii_digits_to_khmer(text: String) -> String {
+    kh_lang_core::ascii_digits_to_khmer(&text)
+}
+
+/// Splits `text` into sentences. Joining the result reproduces `text`; no
+/// sentence is empty, and empty input returns `[]`.
+///
+/// - A terminator run is a maximal run of `។` (`U+17D4`), `៕` (`U+17D5`),
+///   `.`, `!` and `?`.
+/// - Closing quotes and brackets (`"` `'` `)` `]` `”` `’` `»`) directly after
+///   the run stay with the sentence.
+/// - A run containing `។` or `៕` always ends a sentence. A run of only ASCII
+///   `.` `!` `?` ends one only when it (plus any closers) is followed by
+///   whitespace, `U+200B` ZWSP, the end of the text, or a Khmer character
+///   (`U+1780..U+17FF`, `U+19E0..U+19FF`) other than a Khmer digit
+///   `U+17E0..U+17E9`. So `ក?ខ` splits, while `3.14`, `១២.៥០`, `U.S.A`
+///   and `example.com` stay intact.
+/// - Whitespace and ZWSP after the end attach to the preceding sentence.
+///
+/// Limitation: `។` always ends a sentence, so the abbreviation `ល។` ("etc.")
+/// splits mid-sentence; it is not special-cased because words such as `ពេល`
+/// also end in `ល` before a real sentence end.
+#[napi]
+pub fn split_sentences(text: String) -> Vec<String> {
+    kh_lang_core::split_sentences(&text)
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
 }
 
 /// A reusable Khmer word segmenter with an optional mode and custom words.
