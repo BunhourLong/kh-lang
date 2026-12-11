@@ -30,6 +30,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Adjacent Khmer clusters that are not dictionary words now form one
+  unknown-word token in both modes instead of one token per cluster
+  (`ងងឹតឃ្ឈញ្ឈ` gives `ងងឹត`, `ឃ្ឈញ្ឈ`), so `insertZwsp` no longer breaks
+  inside unknown names and loanwords. Only clusters that start with a Khmer
+  letter join; signs, digits and ZWSP still split. Gold-100 `bimm` F1 rises
+  from 0.9434 to 0.9449; other scores are unchanged.
 - Segmentation keeps more units whole in both modes: Khmer-digit numbers with
   single `:` `,` `.` `/` separators (`៧:៣០`, `៥,៥០០`), dotted abbreviations
   that start a Khmer stretch (`ឧ.`, `ស.ម.`, `ប.ស.ស.`, taking only the period:

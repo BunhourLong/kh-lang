@@ -193,8 +193,7 @@ Inputs are validated in Rust. Invalid values throw an error with a stable
 ## Modes
 
 - **`bimm`** (default, deterministic) — bidirectional maximal matching against
-  the embedded dictionary, falling back to one token per grapheme cluster for
-  unknown text.
+  the embedded dictionary.
 - **`viterbi`** — dynamic programming over dictionary frequencies; it can prefer
   a more probable split when several valid segmentations exist.
 
@@ -212,6 +211,9 @@ also keep these as one token each:
   counts as one (`អត់ ទេ.` gives `ទេ.`).
 - `។ល។` ("etc."), unless a custom word that contains `។` (such as `ល។`)
   matches across it.
+- Unknown words: adjacent grapheme clusters that start with a Khmer letter
+  but are not dictionary words (`ឃ្ឈញ្ឈ`). One-letter dictionary words such as
+  `គ` still split (`គគ` gives `គ`, `គ`); add a custom word to keep a name whole.
 
 ```js
 segment('៧:៣០ ប.ស.ស. ។ល។') // [ '៧:៣០', ' ', 'ប.ស.ស.', ' ', '។ល។' ]
