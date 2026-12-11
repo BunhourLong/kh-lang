@@ -30,6 +30,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Segmentation keeps more units whole in both modes: Khmer-digit numbers with
+  single `:` `,` `.` `/` separators (`៧:៣០`, `៥,៥០០`), dotted abbreviations
+  that start a Khmer stretch (`ឧ.`, `ស.ម.`, `ប.ស.ស.`, taking only the period:
+  `ស.ម. ` gives `ស.ម.` then ` `), and `។ល។`. `insertZwsp` no longer splits
+  `។ល។`. Real-Khmer fixture F1 rises from 0.9152 to 0.9594 (`bimm`)
+  and from 0.9298 to 0.9739 (`viterbi`); gold-100 F1 is unchanged.
 - ZWNJ and ZWJ attach to the cluster and token they follow instead of standing
   alone, and dictionary lookups ignore them, so `ស្រលាញ់` + ZWNJ still matches
   the word. A coeng binds forward only to a Khmer letter (U+1780–U+17B3):

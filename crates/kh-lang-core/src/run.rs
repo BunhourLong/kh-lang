@@ -6,7 +6,9 @@
 //! single token, which guarantees lossless tokenization.
 //!
 //! Khmer decimal digits `U+17E0..U+17E9` form their own [`RunKind::KhmerDigit`]
-//! runs so a number stays one token. Otherwise a character is Khmer when it
+//! runs so a number stays one token; a single `:`, `,`, `.` or `/` between two
+//! Khmer digits stays inside that run (`៧:៣០`, `៥,៥០០`), as it does for ASCII
+//! numbers in an [`RunKind::Other`] run. Otherwise a character is Khmer when it
 //! belongs to the Khmer block `U+1780..U+17FF` (consonants, vowels, signs,
 //! Khmer punctuation and currency), the supplementary Khmer Symbols block
 //! `U+19E0..U+19FF` (lunar dates), or is the zero-width non-joiner `U+200C`, which Khmer
@@ -27,7 +29,8 @@ pub enum RunKind {
     /// Khmer script: `U+1780..U+17FF` except the digits, Khmer symbols
     /// `U+19E0..U+19FF`, and the zero-width non-joiner `U+200C`.
     Khmer,
-    /// Khmer decimal digits `U+17E0..U+17E9`.
+    /// Khmer decimal digits `U+17E0..U+17E9`, plus any single `:`, `,`, `.`
+    /// or `/` between two of them.
     KhmerDigit,
     /// Anything else: whitespace, punctuation, Latin letters, ASCII digits, emoji,
     /// other scripts.
@@ -71,7 +74,8 @@ pub struct Run {
 /// Splits `s` into maximal contiguous [`Run`]s of single-`[RunKind]` class.
 ///
 /// A ZWNJ or ZWJ joins the run it follows, so it never starts a run except
-/// at the start of `s`.
+/// at the start of `s`. A single `:`, `,`, `.` or `/` between two Khmer digits
+/// joins their [`RunKind::KhmerDigit`] run.
 ///
 /// Runs appear in source order, cover the whole input, and concatenate back
 /// to exactly `s`. Empty input yields no runs; the function never panics.
@@ -93,11 +97,21 @@ pub fn runs(s: &str) -> Vec<Run> {
     let mut start = 0;
     let mut end = 0;
     for (i, c) in s.char_indices() {
+        let next_end = i + c.len_utf8();
         let next_kind = match kind {
             Some(this_kind) if is_joiner(c) => this_kind,
+            // Like ASCII `7:30` or `5,500`, a single separator between two
+            // Khmer digits stays inside the number.
+            Some(RunKind::KhmerDigit)
+                if matches!(c, ':' | ',' | '.' | '/')
+                    && s.get(next_end..)
+                        .and_then(|rest| rest.chars().next())
+                        .is_some_and(is_khmer_digit) =>
+            {
+                RunKind::KhmerDigit
+            }
             _ => RunKind::of(c),
         };
-        let next_end = i + c.len_utf8();
         match kind {
             Some(this_kind) if this_kind == next_kind => end = next_end,
             Some(this_kind) => {
@@ -235,6 +249,32 @@ mod tests {
         assert_eq!(
             kinds_and_texts("២០២៦ abc"),
             vec![(KhmerDigit, "២០២៦"), (Other, " abc")]
+        );
+    }
+
+    #[test]
+    fn single_separators_between_khmer_digits_stay_in_the_number() {
+        use RunKind::{Khmer, KhmerDigit, Other};
+        for number in ["៧:៣០", "៥,៥០០", "២.៥", "១៨/០២/២០២៦"] {
+            assert_eq!(kinds_and_texts(number), vec![(KhmerDigit, number)]);
+        }
+        assert_eq!(
+            kinds_and_texts("៥,,៥"),
+            vec![(KhmerDigit, "៥"), (Other, ",,"), (KhmerDigit, "៥")]
+        );
+        assert_eq!(
+            kinds_and_texts("៥. ក:៥"),
+            vec![
+                (KhmerDigit, "៥"),
+                (Other, ". "),
+                (Khmer, "ក"),
+                (Other, ":"),
+                (KhmerDigit, "៥")
+            ]
+        );
+        assert_eq!(
+            kinds_and_texts("៥:5"),
+            vec![(KhmerDigit, "៥"), (Other, ":5")]
         );
     }
 

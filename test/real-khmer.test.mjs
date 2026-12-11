@@ -27,10 +27,11 @@ test('every supplement word is embedded and used by the fixture', () => {
 })
 
 const genres = new Set(realKhmer.map(({ genre }) => genre))
-// Measured with the supplement: bimm 0.9152, viterbi 0.9298. Same metric as
+// Measured after T20 (Khmer-digit separators, dotted abbreviations, ។ល។):
+// bimm 0.9594, viterbi 0.9739 (was 0.9152 / 0.9298). Same metric as
 // gold-100, but not directly comparable: this fixture's space, punctuation and
 // Latin/digit boundaries are nearly free and raise the score.
-for (const [mode, floor] of [['bimm', 0.91], ['viterbi', 0.92]]) {
+for (const [mode, floor] of [['bimm', 0.95], ['viterbi', 0.97]]) {
   test(`real Khmer boundary F1 meets the ${mode} floor`, (t) => {
     const segmenter = new Segmenter({ mode })
     const overall = boundaryF1(realKhmer, segmenter)

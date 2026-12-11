@@ -196,6 +196,29 @@ test('OOV diacritics and Khmer digits segment exactly with exact offsets', () =>
   }
 })
 
+test('Khmer-digit numbers, dotted abbreviations and ។ល។ stay whole', () => {
+  const cases = [
+    ['៧:៣០ ប.ស.ស. ។ល។', ['៧:៣០', ' ', 'ប.ស.ស.', ' ', '។ល។']],
+    ['ថ្លៃដឹកសរុប៥,៥០០រៀល។', ['ថ្លៃ', 'ដឹក', 'សរុប', '៥,៥០០', 'រៀល', '។']],
+    ['មក ឧ. ចេក', ['មក', ' ', 'ឧ.', ' ', 'ចេក']],
+    ['ទទឹង៨០ស.ម. ដូច', ['ទទឹង', '៨០', 'ស.ម.', ' ', 'ដូច']],
+    ['ឆ្នាំ ព.ស.២៥៥០។', ['ឆ្នាំ', ' ', 'ព.ស.', '២៥៥០', '។']],
+    ['ត្រសក់។ល។', ['ត្រសក់', '។ល។']],
+    ['ខ្ញុំទៅផ្សារ.', ['ខ្ញុំ', 'ទៅ', 'ផ្សារ', '.']],
+  ]
+  for (const mode of MODES) {
+    const segmenter = new Segmenter({ mode })
+    for (const [text, expected] of cases) {
+      const tokens = segmenter.segment(text)
+      assert.deepEqual(tokenTexts(tokens), expected, `${text} (${mode})`)
+      assertTokenInvariants(text, tokens)
+    }
+    const spaced = segmenter.insertZwsp('ត្រសក់។ល។ស្ពៃ ៧:៣០')
+    assert.equal(spaced, `ត្រសក់។ល។${ZWSP}ស្ពៃ ៧:៣០`, mode)
+    assert.equal(segmenter.insertZwsp(spaced), spaced, `${mode} idempotent`)
+  }
+})
+
 test('joiners stay attached to the preceding cluster', () => {
   const ZWJ = '\u200D'
   const ZWNJ = '\u200C'

@@ -199,7 +199,23 @@ Inputs are validated in Rust. Invalid values throw an error with a stable
   a more probable split when several valid segmentations exist.
 
 For well-formed strings both modes are lossless and treat Latin, digits,
-whitespace, punctuation, and other non-Khmer runs as single tokens.
+whitespace, punctuation, and other non-Khmer runs as single tokens. Both modes
+also keep these as one token each:
+
+- Khmer-digit numbers with single `:` `,` `.` `/` separators between digits,
+  like ASCII numbers: `៧:៣០`, `៥,៥០០`, `១៨/០២/២០២៦`.
+- Dotted abbreviations that start a Khmer stretch: `ឧ.`, `ស.ម.`, `ប.ស.ស.`.
+  A period after a longer Khmer stretch (`ផ្សារ.`) stays separate. Limits: an
+  abbreviation glued to the word before it is only partly kept (`ឆ្នាំព.ស.`
+  gives `ឆ្នាំ`, `ព`, `.`, `ស.`), and a one-cluster Khmer word just before an
+  ASCII period, at the start of the text or after a non-Khmer character,
+  counts as one (`អត់ ទេ.` gives `ទេ.`).
+- `។ល។` ("etc."), unless a custom word that contains `។` (such as `ល។`)
+  matches across it.
+
+```js
+segment('៧:៣០ ប.ស.ស. ។ល។') // [ '៧:៣០', ' ', 'ប.ស.ស.', ' ', '។ល។' ]
+```
 
 ## Custom words
 

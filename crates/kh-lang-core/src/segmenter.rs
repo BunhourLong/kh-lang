@@ -13,10 +13,13 @@
 //!    non-Khmer stretches.
 //! 2. Every non-Khmer stretch becomes exactly one [`Token`] (whitespace,
 //!    Latin, digits, emoji, ZWSP, BOM, ...), and so does every stretch of
-//!    Khmer digits `U+17E0..=U+17E9`, so a number is never split.
-//! 3. Every Khmer stretch is segmented with [`bimm`](crate::bimm) or
-//!    [`viterbi`](crate::viterbi) depending
-//!    on the configured [`Mode`].
+//!    Khmer digits `U+17E0..=U+17E9` with any single `:` `,` `.` `/` between
+//!    digits, so a number (`៧:៣០`, `៥,៥០០`) is never split.
+//! 3. A dotted abbreviation (`ឧ.`, `ស.ម.`) that starts a Khmer stretch becomes
+//!    one token, together with its periods.
+//! 4. Every other Khmer stretch is segmented with [`bimm`](crate::bimm) or
+//!    [`viterbi`](crate::viterbi) depending on the configured [`Mode`], and
+//!    `។ល។` ("etc.") is kept as one token.
 //!
 //! Offsets are UTF-16 code units (what JavaScript strings use), so the native
 //! bindings can hand them to JS unchanged.
@@ -24,7 +27,7 @@
 use std::borrow::Cow;
 use std::ops::Range;
 
-use crate::cluster::is_khmer_mark;
+use crate::cluster::{clusters, is_joiner, is_khmer_mark};
 use crate::dictionary::{DEFAULT_FREQ, DictView, Dictionary, DictionaryOverlay};
 use crate::matcher::{bimm_view, viterbi_view};
 use crate::run::{RunKind, is_khmer_digit, runs};
@@ -160,19 +163,42 @@ impl Segmenter {
         }
     }
 
-    /// Matches one Khmer run with the configured [`Mode`].
+    /// Matches one Khmer run with the configured [`Mode`], then joins each
+    /// `។`, `ល`, `។` token triple into one `។ល។` ("etc.") token.
     fn match_khmer_run(&self, run_text: &str) -> Vec<Range<usize>> {
-        match self.mode {
+        let ranges = match self.mode {
             Mode::Bimm => bimm_view(self.dict_view(), run_text),
             Mode::Viterbi => viterbi_view(self.dict_view(), run_text),
+        };
+        // Skip the rebuild on the common path; it cost ~7% of `segment` time.
+        if !run_text.contains("។ល។") {
+            return ranges;
         }
+        let mut out: Vec<Range<usize>> = Vec::with_capacity(ranges.len());
+        for range in ranges {
+            let n = out.len();
+            if let [.., first, second] = out.as_slice()
+                && run_text.get(first.clone()) == Some("។")
+                && run_text.get(second.clone()) == Some("ល")
+                && run_text.get(range.clone()) == Some("។")
+            {
+                let start = first.start;
+                out.truncate(n - 2);
+                out.push(start..range.end);
+            } else {
+                out.push(range);
+            }
+        }
+        out
     }
 
     /// Segments `text` into contiguous, lossless [`Token`]s.
     ///
     /// Non-Khmer stretches (whitespace, punctuation, Latin, digits, emoji,
-    /// ZWSP, BOM, ...) and contiguous Khmer digits each become one token;
-    /// Khmer stretches are segmented with the configured [`Mode`]. Offsets are UTF-16 code units and are
+    /// ZWSP, BOM, ...) and Khmer-digit numbers (with single `:` `,` `.` `/`
+    /// separators, e.g. `៧:៣០`) each become one token; so do dotted
+    /// abbreviations such as `ស.ម.` and `។ល។`. Other Khmer stretches are
+    /// segmented with the configured [`Mode`]. Offsets are UTF-16 code units and are
     /// contiguous across the whole output: the first token starts at `0`,
     /// every following token starts where the previous one ended, and the
     /// last token ends at `text.encode_utf16().count()`. These guarantees are
@@ -198,15 +224,29 @@ impl Segmenter {
     pub fn segment(&self, text: &str) -> Vec<Token> {
         let mut tokens = Vec::new();
         let mut utf16_offset = 0u32;
+        // Bytes before `done` already belong to an abbreviation token.
+        let mut done = 0;
         for run in runs(text) {
-            let Some(run_text) = text.get(run.byte_range) else {
+            let start = run.byte_range.start.max(done);
+            let Some(run_text) = text.get(start..run.byte_range.end) else {
                 continue;
             };
+            if run_text.is_empty() {
+                continue;
+            }
             match run.kind {
                 RunKind::Other | RunKind::KhmerDigit => {
                     utf16_offset = push_token(&mut tokens, run_text, utf16_offset);
                 }
                 RunKind::Khmer => {
+                    let abbreviation = text.get(start..).map_or(0, abbreviation_len);
+                    if let Some(piece) = text.get(start..start + abbreviation)
+                        && !piece.is_empty()
+                    {
+                        utf16_offset = push_token(&mut tokens, piece, utf16_offset);
+                        done = start + abbreviation;
+                        continue;
+                    }
                     for range in self.match_khmer_run(run_text) {
                         if let Some(piece) = run_text.get(range) {
                             utf16_offset = push_token(&mut tokens, piece, utf16_offset);
@@ -309,6 +349,29 @@ impl Segmenter {
             }
         }
     }
+}
+
+/// Byte length of the dotted abbreviation that starts `s` (`ឧ.`, `ស.ម.`), or
+/// `0` if none does.
+///
+/// An abbreviation is a maximal sequence of (cluster starting with a Khmer
+/// letter `U+1780..=U+17B3`, then `.`, then any joiners) pairs. It is only
+/// tried at the start of a Khmer run, so its first letter cluster must be that
+/// whole run: a period after a longer Khmer stretch (`ផ្សារ.`) stays separate.
+fn abbreviation_len(s: &str) -> usize {
+    let mut len = 0;
+    while let Some(rest) = s.get(len..)
+        && let Some(cluster) = clusters(rest).next()
+        && cluster
+            .text
+            .starts_with(|c| ('\u{1780}'..='\u{17B3}').contains(&c))
+        && let Some(after) = rest.get(cluster.byte_end..)
+        && let Some(after_dot) = after.strip_prefix('.')
+    {
+        let joiners = after_dot.len() - after_dot.trim_start_matches(is_joiner).len();
+        len += cluster.byte_end + 1 + joiners;
+    }
+    len
 }
 
 /// Appends one token for `piece` at `offset`, returning the next offset.
@@ -642,6 +705,45 @@ mod tests {
                 let tokens = segmenter.segment(text);
                 assert_eq!(token_texts(&tokens), expected, "{text} ({mode:?})");
                 assert_lossless(text, &tokens);
+            }
+        }
+    }
+
+    #[test]
+    fn numbers_abbreviations_and_etcetera_stay_whole() {
+        let cases: &[(&str, &[&str])] = &[
+            ("៧:៣០ ប.ស.ស. ។ល។", &["៧:៣០", " ", "ប.ស.ស.", " ", "។ល។"]),
+            ("៥,៥០០រៀល", &["៥,៥០០", "រៀល"]),
+            ("២.៥ ១៨/០២/២០២៦", &["២.៥", " ", "១៨/០២/២០២៦"]),
+            ("ទទឹង៨០ស.ម. ដូច", &["ទទឹង", "៨០", "ស.ម.", " ", "ដូច"]),
+            ("ឆ្នាំ ព.ស.២៥៥០។", &["ឆ្នាំ", " ", "ព.ស.", "២៥៥០", "។"]),
+            ("ត្រសក់។ល។", &["ត្រសក់", "។ល។"]),
+            // Only a single separator between two Khmer digits joins them.
+            ("៥,,៥", &["៥", ",,", "៥"]),
+            ("៥. ៦", &["៥", ". ", "៦"]),
+            // A period after a multi-cluster Khmer stretch is not an
+            // abbreviation, and an undotted last letter stays outside one.
+            ("ខ្ញុំទៅផ្សារ.", &["ខ្ញុំ", "ទៅ", "ផ្សារ", "."]),
+            ("ស.ម", &["ស.", "ម"]),
+            // A joiner after the period stays with it.
+            ("ក.\u{200C} ខ", &["ក.\u{200C}", " ", "ខ"]),
+            // A coeng-led cluster does not start an abbreviation.
+            ("\u{17D2}ក.", &["\u{17D2}ក", "."]),
+        ];
+        for mode in [Mode::Bimm, Mode::Viterbi] {
+            let segmenter = Segmenter::builder().mode(mode).build();
+            for &(text, expected) in cases {
+                let tokens = segmenter.segment(text);
+                assert_eq!(token_texts(&tokens), expected, "{text} ({mode:?})");
+                assert_lossless(text, &tokens);
+            }
+            // insert_zwsp never splits `។ល។`, and stays idempotent.
+            for text in ["៧:៣០ ប.ស.ស. ។ល។", "ត្រសក់។ល។ស្ពៃ", "២ម. ១,០០០"]
+            {
+                let once = segmenter.insert_zwsp(text);
+                assert!(!once.contains("។\u{200B}ល"), "{once:?} ({mode:?})");
+                assert_eq!(once.replace('\u{200B}', ""), text);
+                assert_eq!(segmenter.insert_zwsp(&once), once, "{text} ({mode:?})");
             }
         }
     }
