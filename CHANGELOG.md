@@ -30,6 +30,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- ZWNJ and ZWJ attach to the cluster and token they follow instead of standing
+  alone, and dictionary lookups ignore them, so `ស្រលាញ់` + ZWNJ still matches
+  the word. A coeng binds forward only to a Khmer letter (U+1780–U+17B3):
+  `clusters('ក្ ខ')` is `['ក្', ' ', 'ខ']`. The embedded dictionary drops
+  joiners (33,903 to 33,902 entries).
 - Every text argument (`segment`, `normalize`, `clusters`, `splitSentences`,
   the digit converters, and `Segmenter` `.segment()`, `.split()` and
   `.insertZwsp()`) must be a primitive string. Anything else, including a

@@ -116,8 +116,9 @@ normalize('ខ្ញុំ\u200Bស្រលាញ់') // 'ខ្ញុំស�
 ### `clusters(text)`
 
 Returns `string[]`: grapheme-safe Khmer clusters. A coeng (U+17D2) binds to the
-character after it and combining marks attach to the cluster before them, so a
-stacked glyph is never split. Every other character (Latin, digits, whitespace,
+Khmer letter (U+1780–U+17B3) after it, while combining marks and the joiners
+ZWNJ (U+200C) and ZWJ (U+200D) attach to the cluster before them, so a stacked
+glyph is never split. Every other character (Latin, digits, whitespace,
 emoji, ZWSP) is its own cluster, one code point each, so a multi-code-point
 emoji comes back as several clusters. `clusters(text).join('') === text`.
 
