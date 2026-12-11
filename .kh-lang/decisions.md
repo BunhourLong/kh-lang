@@ -146,3 +146,17 @@ are unchanged. Jobs past ~30k context are also avoided by keeping briefs tight.
 - ZWNJ `U+200C` and ZWJ `U+200D` join whatever precedes them: `runs()` keeps a joiner in the run it follows (any kind), and `clusters()` attaches it to the preceding cluster. Only a joiner at the start of the text is classified by `RunKind::of` (unchanged: ZWNJ Khmer, ZWJ Other) and stays its own token. `RunKind::of` was left unchanged so its public behaviour and `zwsp_allowed` keep working: a ZWSP may follow a ZWNJ but never a ZWJ. Side effect: Persian ZWNJ and emoji ZWJ sequences now stay inside one non-Khmer run (ZWNJ used to split them).
 - A coeng binds forward only to a Khmer letter `U+1780..=U+17B3`. Independent vowels are included because the dictionary spells `អម្ឫត` and `ហ្ឫទ័យ` with coeng + `U+17AB`; marks, coengs and joiners still attach after a coeng.
 - Dictionary tries skip joiners on insert and walk, so a word followed by a joiner still matches and joiner spellings are one entry (a joiner-only word stores the empty key). `TrieView::advance` kills the cursor on a joiner-only cluster, so a leading joiner never starts a word. Rejected: matching words that include the joiner (no entry is spelled that way, so `ស្រលាញ់` + ZWNJ split into OOV clusters — found in review). `build-dict.mjs` strips joiners from SIL words (max-frequency merge) and rejects them in the supplement.
+
+## 2026-12-11 — T21: join adjacent unknown clusters (measured experiment, shipped)
+- Rule: after `bimm`/`viterbi` choose their path, adjacent tokens that matched no dictionary word (always single clusters) and start with a Khmer letter `U+1780..=U+17B3` are joined into one unknown-word token (`ងងឹតឃ្ឈញ្ឈ` -> `ងងឹត`, `ឃ្ឈញ្ឈ`). Joining after the choice keeps bimm's fewer-tokens rule and viterbi's scores unchanged; joining inside the passes would make OOV-heavy paths win on token count. Signs (`ៗ`, `។`), marks, digits, ZWSP and other non-letter clusters still split. Custom words count as dictionary words. A ZWNJ/ZWJ between unknown clusters is part of the preceding cluster (T19), so `ឃ្ឈ`+ZWNJ+`ញ្ឈ` is one token; ZWSP still splits.
+- The task's example `ងងឹតគគ` does not change: `គ` is an embedded word (freq 87), so `["ងងឹត","គ","គ"]` is dictionary output, not OOV.
+- Boundary F1 before -> after (both sets, both modes; neither dropped, so shipped):
+
+  | set | bimm | viterbi |
+  | --- | --- | --- |
+  | gold-100 | 0.9434 -> 0.9449 | 0.9845 -> 0.9845 |
+  | real-khmer overall | 0.9594 -> 0.9594 | 0.9739 -> 0.9739 |
+  | real-khmer genres (news/chat/tech/numbers/abbreviations) | unchanged (0.9434/0.9116/0.9891/0.9778/0.9658) | unchanged (0.9533/0.9404/0.9947/0.9778/0.9925) |
+
+- Measured and rejected: also treating any single-character token as unknown (so `ងងឹតគគ` -> `ងងឹត`, `គគ`). Same F1 on both sets (the fixtures do not exercise it), but it would glue real one-letter words such as `ក` and `ឬ` ("or") to neighbouring unknown text.
+- Performance: a first version looked up every token in the dictionary inside `Segmenter` and cost +18-22% on `cargo bench --bench core`. The shipped version reuses the matchers' own hit/miss knowledge (miss indices from the bimm passes, `next[k] = 0` for viterbi's OOV edge) and returns the ranges untouched unless two misses are adjacent; interleaved minima are within run-to-run noise (bimm ~86.4 -> ~86.6 us, viterbi ~88.7 -> ~88.3 us).

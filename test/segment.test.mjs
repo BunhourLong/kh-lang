@@ -101,6 +101,8 @@ test('insertZwsp restores the input and is idempotent', () => {
     'ខ្ញុំ',
     'abc ខ្ញុំ 123',
     'ក្សា',
+    // Adjacent unknown clusters form one token, so no ZWSP goes inside.
+    'ក្សាក្សា',
   ]
 
   for (const text of plain) {
@@ -108,11 +110,13 @@ test('insertZwsp restores the input and is idempotent', () => {
     assert.equal(stripZwsp(output), text)
     assert.equal(segmenter.insertZwsp(output), output)
   }
+  assert.equal(segmenter.insertZwsp('ក្សាក្សា'), 'ក្សាក្សា')
 
   const multiWord = [
     'ខ្ញុំស្រលាញ់ភ្នំពេញ',
     'សូមស្វាគមន៍មកកាន់ប្រទេសកម្ពុជា',
-    'ក្សាក្សា',
+    // A dictionary word, then an unknown word (`ក្សាក្សា` alone is one token).
+    'ងងឹតក្សា',
   ]
   for (const text of multiWord) {
     assert.ok(countZwsp(segmenter.insertZwsp(text)) > countZwsp(text))
@@ -216,6 +220,22 @@ test('Khmer-digit numbers, dotted abbreviations and ។ល។ stay whole', () =>
     const spaced = segmenter.insertZwsp('ត្រសក់។ល។ស្ពៃ ៧:៣០')
     assert.equal(spaced, `ត្រសក់។ល។${ZWSP}ស្ពៃ ៧:៣០`, mode)
     assert.equal(segmenter.insertZwsp(spaced), spaced, `${mode} idempotent`)
+  }
+})
+
+test('adjacent unknown clusters form one token', () => {
+  for (const mode of MODES) {
+    const segmenter = new Segmenter({ mode })
+    for (const [text, expected] of [
+      ['ងងឹតឃ្ឈញ្ឈ', ['ងងឹត', 'ឃ្ឈញ្ឈ']],
+      // Single-letter dictionary words (`គ`) are not unknown.
+      ['ងងឹតគគ', ['ងងឹត', 'គ', 'គ']],
+    ]) {
+      const tokens = segmenter.segment(text)
+      assert.deepEqual(tokenTexts(tokens), expected, `${text} (${mode})`)
+      assertTokenInvariants(text, tokens)
+    }
+    assert.equal(segmenter.insertZwsp('ងងឹតឃ្ឈញ្ឈ'), `ងងឹត${ZWSP}ឃ្ឈញ្ឈ`, mode)
   }
 })
 

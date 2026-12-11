@@ -18,8 +18,9 @@
 //! 3. A dotted abbreviation (`ឧ.`, `ស.ម.`) that starts a Khmer stretch becomes
 //!    one token, together with its periods.
 //! 4. Every other Khmer stretch is segmented with [`bimm`](crate::bimm) or
-//!    [`viterbi`](crate::viterbi) depending on the configured [`Mode`], and
-//!    `។ល។` ("etc.") is kept as one token.
+//!    [`viterbi`](crate::viterbi) depending on the configured [`Mode`];
+//!    adjacent unknown (non-dictionary) clusters that start with a Khmer letter
+//!    are joined into one token, and `។ល។` ("etc.") is kept as one token.
 //!
 //! Offsets are UTF-16 code units (what JavaScript strings use), so the native
 //! bindings can hand them to JS unchanged.
@@ -198,7 +199,9 @@ impl Segmenter {
     /// ZWSP, BOM, ...) and Khmer-digit numbers (with single `:` `,` `.` `/`
     /// separators, e.g. `៧:៣០`) each become one token; so do dotted
     /// abbreviations such as `ស.ម.` and `។ល។`. Other Khmer stretches are
-    /// segmented with the configured [`Mode`]. Offsets are UTF-16 code units and are
+    /// segmented with the configured [`Mode`], and adjacent clusters that
+    /// start with a Khmer letter but are not dictionary words come out as one
+    /// unknown-word token. Offsets are UTF-16 code units and are
     /// contiguous across the whole output: the first token starts at `0`,
     /// every following token starts where the previous one ended, and the
     /// last token ends at `text.encode_utf16().count()`. These guarantees are
@@ -745,6 +748,37 @@ mod tests {
                 assert_eq!(once.replace('\u{200B}', ""), text);
                 assert_eq!(segmenter.insert_zwsp(&once), once, "{text} ({mode:?})");
             }
+        }
+    }
+
+    #[test]
+    fn adjacent_unknown_clusters_form_one_token() {
+        let cases: &[(&str, &[&str])] = &[
+            ("ងងឹតឃ្ឈញ្ឈ", &["ងងឹត", "ឃ្ឈញ្ឈ"]),
+            ("ឃ្ឈាញ្ឈ។ល។", &["ឃ្ឈាញ្ឈ", "។ល។"]),
+            // Single-letter dictionary words (`គ`) are not unknown.
+            ("ងងឹតគគ", &["ងងឹត", "គ", "គ"]),
+            // Signs, ZWSP and other non-letter clusters stay boundaries.
+            ("ឃ្ឈៗញ្ឈ", &["ឃ្ឈ", "ៗ", "ញ្ឈ"]),
+            ("ឃ្ឈ\u{200B}ញ្ឈ", &["ឃ្ឈ", "\u{200B}", "ញ្ឈ"]),
+        ];
+        for mode in [Mode::Bimm, Mode::Viterbi] {
+            let segmenter = Segmenter::builder().mode(mode).build();
+            for &(text, expected) in cases {
+                let tokens = segmenter.segment(text);
+                assert_eq!(token_texts(&tokens), expected, "{text} ({mode:?})");
+                assert_lossless(text, &tokens);
+            }
+            let spaced = segmenter.insert_zwsp("ងងឹតឃ្ឈញ្ឈ");
+            assert_eq!(spaced, "ងងឹត\u{200B}ឃ្ឈញ្ឈ", "{mode:?}");
+            assert_eq!(segmenter.insert_zwsp(&spaced), spaced, "{mode:?}");
+            // A custom word is known, so it is no longer merged.
+            let custom = Segmenter::builder().mode(mode).add_word("ឃ្ឈ").build();
+            assert_eq!(
+                token_texts(&custom.segment("ឃ្ឈញ្ឈ")),
+                ["ឃ្ឈ", "ញ្ឈ"],
+                "{mode:?}"
+            );
         }
     }
 

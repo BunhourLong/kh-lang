@@ -15,8 +15,12 @@
 //!   `1` before taking the log so the log is finite). Candidates the
 //!   dictionary does not cover get a small constant emission cost; because a
 //!   single-cluster fallback edge always exists, every OOV character is
-//!   *emitted* (never dropped) and OOV stretches come out as one cluster per
-//!   token.
+//!   *emitted* (never dropped).
+//!
+//! In both matchers, adjacent single-cluster tokens that matched no dictionary
+//! word and start with a Khmer letter (`U+1780..=U+17B3`) are then joined into
+//! one unknown-word token (`ឃ្ឈញ្ឈ`), after the path is chosen so the join
+//! never changes which words win.
 //!
 //! Caller note: these matchers treat the whole string uniformly (the
 //! segmenter task layers run classification on top); the public API contract
@@ -31,7 +35,8 @@ use crate::dictionary::{DictView, Dictionary, TrieView};
 ///
 /// Runs a forward greedy longest-match pass and a backward greedy
 /// longest-match pass, then keeps the path with fewer tokens; ties prefer
-/// the forward path. Dictionary misses fall back to one cluster per token.
+/// the forward path. Dictionary misses fall back to one cluster per token,
+/// and adjacent unknown Khmer-letter clusters are then joined into one token.
 ///
 /// # Examples
 ///
@@ -55,8 +60,8 @@ pub fn bimm(dict: &Dictionary, text: &str) -> Vec<Range<usize>> {
 /// `Σfreq >= 1` and the penalty is positive, any real dictionary word
 /// (`freq >= 1`) outscores an OOV token spanning the same clusters. The DP
 /// maximizes the total score and breaks ties toward the longer first token, so
-/// results are deterministic; OOV text still splits into one token per cluster
-/// rather than ever discarding characters.
+/// results are deterministic; OOV text is never discarded, and adjacent
+/// unknown Khmer-letter clusters come out as one token.
 #[must_use]
 pub fn viterbi(dict: &Dictionary, text: &str) -> Vec<Range<usize>> {
     viterbi_view(DictView::single(dict), text)
@@ -66,9 +71,10 @@ pub fn viterbi(dict: &Dictionary, text: &str) -> Vec<Range<usize>> {
 ///
 /// The constant only has to be strictly positive so that every dictionary
 /// word (whose score is at worst `ln(1 / Σfreq)` for `freq = 1`) beats an OOV
-/// token covering the same clusters. `5.0` additionally keeps OOV stretches
-/// from being merged speculatively: splitting them one cluster at a time wins
-/// by a wide margin.
+/// token covering the same clusters. `5.0` additionally keeps the DP from
+/// building speculative multi-cluster OOV edges: one-cluster OOV edges win by
+/// a wide margin (adjacent unknown clusters are joined only after the path is
+/// chosen).
 const OOV_PENALTY: f64 = 5.0;
 
 /// Cluster boundary table: byte `starts[i]..ends[i]` for cluster `i`.
@@ -101,30 +107,61 @@ impl Bounds {
 
 /// [`bimm`] over a [`DictView`].
 pub(crate) fn bimm_view(dict: DictView<'_>, text: &str) -> Vec<Range<usize>> {
-    bimm_with_steps(dict, text).0
+    let (ranges, misses, _) = bimm_with_steps(dict, text);
+    join_unknown(text, ranges, &misses)
 }
 
-/// [`bimm`] plus the number of cluster probes spent.
+/// Joins adjacent tokens that matched no dictionary word (`misses`: their
+/// ascending indices; such tokens are single clusters) and start with a
+/// Khmer letter (`U+1780..=U+17B3`) into one unknown-word token.
+fn join_unknown(text: &str, ranges: Vec<Range<usize>>, misses: &[usize]) -> Vec<Range<usize>> {
+    // Fast path: most text has no two adjacent misses.
+    if !misses
+        .windows(2)
+        .any(|w| matches!(*w, [a, b] if a + 1 == b))
+    {
+        return ranges;
+    }
+    let mut out: Vec<Range<usize>> = Vec::with_capacity(ranges.len());
+    let mut previous_unknown = false;
+    for (i, range) in ranges.into_iter().enumerate() {
+        let unknown = misses.binary_search(&i).is_ok()
+            && text
+                .get(range.clone())
+                .is_some_and(|s| s.starts_with(|c| ('\u{1780}'..='\u{17B3}').contains(&c)));
+        match out.last_mut() {
+            Some(last) if previous_unknown && unknown => last.end = range.end,
+            _ => out.push(range),
+        }
+        previous_unknown = unknown;
+    }
+    out
+}
+
+/// [`bimm`] tokens (before [`join_unknown`]), the ascending indices of those
+/// that matched no dictionary word, and the number of cluster probes spent.
 ///
 /// While both greedy passes are active they advance token by token, always
 /// stepping the pass with fewer cluster probes so far, and stop as soon as
 /// the winner is decided by token count (backward wins only with strictly
 /// fewer tokens). Once one pass finishes, the other runs only while it can
 /// still win or tie.
-fn bimm_with_steps(dict: DictView<'_>, text: &str) -> (Vec<Range<usize>>, usize) {
+fn bimm_with_steps(dict: DictView<'_>, text: &str) -> (Vec<Range<usize>>, Vec<usize>, usize) {
     let cl = Bounds::collect(text);
     let n = cl.starts.len();
     if n == 0 {
-        return (Vec::new(), 0);
+        return (Vec::new(), Vec::new(), 0);
     }
     let mut fwd = ForwardPass {
         k: 0,
         out: Vec::new(),
+        misses: Vec::new(),
         steps: 0,
     };
     let mut bwd = BackwardPass {
         j: n,
         out: Vec::new(),
+        misses: Vec::new(),
         steps: 0,
     };
     loop {
@@ -150,9 +187,11 @@ fn bimm_with_steps(dict: DictView<'_>, text: &str) -> (Vec<Range<usize>>, usize)
     let total_steps = fwd.steps.saturating_add(bwd.steps);
     if bwd.done() && (!fwd.done(n) || bwd.out.len() < fwd.out.len()) {
         bwd.out.reverse();
-        (bwd.out, total_steps)
+        let last = bwd.out.len().saturating_sub(1);
+        let misses = bwd.misses.iter().rev().map(|&i| last.saturating_sub(i));
+        (bwd.out, misses.collect(), total_steps)
     } else {
-        (fwd.out, total_steps)
+        (fwd.out, fwd.misses, total_steps)
     }
 }
 
@@ -160,6 +199,8 @@ fn bimm_with_steps(dict: DictView<'_>, text: &str) -> (Vec<Range<usize>>, usize)
 struct ForwardPass {
     k: usize,
     out: Vec<Range<usize>>,
+    /// Indices into `out` of tokens that matched no dictionary word.
+    misses: Vec<usize>,
     steps: usize,
 }
 
@@ -172,6 +213,7 @@ impl ForwardPass {
     fn step(&mut self, trie: TrieView<'_>, text: &str, cl: &Bounds) {
         let n = cl.starts.len();
         let mut end = self.k + 1;
+        let mut known = false;
         let mut cursor = trie.cursor();
         for j in self.k..n {
             self.steps = self.steps.saturating_add(1);
@@ -184,6 +226,7 @@ impl ForwardPass {
             }
             if trie.freq_at(cursor).is_some() {
                 end = j + 1;
+                known = true;
             }
             if !trie.has_longer(cursor) {
                 break;
@@ -191,6 +234,9 @@ impl ForwardPass {
         }
         match cl.span(self.k, end) {
             Some(range) => {
+                if !known {
+                    self.misses.push(self.out.len());
+                }
                 self.out.push(range);
                 self.k = end;
             }
@@ -204,6 +250,8 @@ impl ForwardPass {
 struct BackwardPass {
     j: usize,
     out: Vec<Range<usize>>,
+    /// Indices into `out` of tokens that matched no dictionary word.
+    misses: Vec<usize>,
     steps: usize,
 }
 
@@ -217,6 +265,7 @@ impl BackwardPass {
         let Some(mut start) = self.j.checked_sub(1) else {
             return;
         };
+        let mut known = false;
         let mut cursor = trie.cursor();
         for i in (0..self.j).rev() {
             self.steps = self.steps.saturating_add(1);
@@ -229,6 +278,7 @@ impl BackwardPass {
             }
             if trie.freq_at(cursor).is_some() {
                 start = i;
+                known = true;
             }
             if !trie.has_longer(cursor) {
                 break;
@@ -236,6 +286,9 @@ impl BackwardPass {
         }
         match cl.span(start, self.j) {
             Some(range) => {
+                if !known {
+                    self.misses.push(self.out.len());
+                }
                 self.out.push(range);
                 self.j = start;
             }
@@ -259,7 +312,8 @@ pub(crate) fn viterbi_view(dict: DictView<'_>, text: &str) -> Vec<Range<usize>> 
     let oov_score = -log_total - OOV_PENALTY;
     let trie = dict.forward();
 
-    // best[k]: highest score covering clusters k..n; next[k]: its first edge end.
+    // best[k]: highest score covering clusters k..n; next[k]: its first edge
+    // end if that edge is a dictionary word, else 0 (the OOV edge k..k + 1).
     let mut best = vec![f64::NEG_INFINITY; n + 1];
     let mut next = vec![0usize; n + 1];
     if let Some(last) = best.get_mut(n) {
@@ -299,22 +353,27 @@ pub(crate) fn viterbi_view(dict: DictView<'_>, text: &str) -> Vec<Range<usize>> 
             *slot = best_score;
         }
         if let Some(slot) = next.get_mut(k) {
-            *slot = best_j;
+            *slot = if has_dict_hit { best_j } else { 0 };
         }
     }
 
-    // Backtrack; every position has a finite OOV chain, so `next` is always set.
+    // Backtrack; a `next` that does not advance is the OOV edge.
     let mut out = Vec::with_capacity(n);
+    let mut misses = Vec::new();
     let mut k = 0;
     while k < n {
-        let j = next.get(k).copied().filter(|&j| j > k).unwrap_or(k + 1);
+        let word_end = next.get(k).copied().filter(|&j| j > k);
+        let j = word_end.unwrap_or(k + 1);
         let Some(range) = cl.span(k, j) else {
             break;
         };
+        if word_end.is_none() {
+            misses.push(out.len());
+        }
         out.push(range);
         k = j;
     }
-    out
+    join_unknown(text, out, &misses)
 }
 
 #[cfg(test)]
@@ -362,9 +421,9 @@ mod tests {
 
     #[test]
     fn oov_string_is_lossless_under_both_matchers() {
-        // No multi-cluster dictionary word covers this string, so both
-        // matchers must fall back to cluster-sized tokens without dropping
-        // anything.
+        // No multi-cluster dictionary word covers this string and `គ` is
+        // itself a dictionary word, so both matchers emit cluster-sized
+        // tokens (not one joined unknown token) without dropping anything.
         let text = "គគគគគ";
         let dict = Dictionary::embedded();
         let cluster_count = clusters(text).count();
@@ -499,7 +558,25 @@ mod tests {
             vit.push(span(k, next[k]));
             k = next[k];
         }
-        (bimm, vit)
+        // Join adjacent non-dictionary tokens that start with a Khmer letter.
+        let join = |tokens: Vec<Range<usize>>| {
+            let unknown = |r: &Range<usize>| {
+                lookup(&text[r.clone()]).is_none()
+                    && ('\u{1780}'..='\u{17B3}').contains(&text[r.clone()].chars().next().unwrap())
+            };
+            let mut out: Vec<Range<usize>> = Vec::new();
+            let mut previous_unknown = false;
+            for r in tokens {
+                let is_unknown = unknown(&r);
+                match out.last_mut() {
+                    Some(last) if previous_unknown && is_unknown => last.end = r.end,
+                    _ => out.push(r),
+                }
+                previous_unknown = is_unknown;
+            }
+            out
+        };
+        (join(bimm), join(vit))
     }
 
     const CASES: &[&str] = &[
@@ -527,6 +604,8 @@ mod tests {
             // Exact viterbi ties: 10*10/100 == 1 and 70*70/2450 == 2.
             Dictionary::from_text("ក\t10\nខ\t10\nកខ\t1\nឃ\t79\n"),
             Dictionary::from_text("ឝ\t70\nឞ\t70\nឝឞ\t2\nឤ\t2308\n"),
+            // Backward wins on "កខគឃងច" ([ក, ខគឃ, ង, ច]) with adjacent misses.
+            Dictionary::from_text("កខ\t1\nខគឃ\t1\n"),
         ];
         for dict in dicts.iter().chain(std::iter::once(Dictionary::embedded())) {
             for &text in CASES {
@@ -609,7 +688,7 @@ mod tests {
 
         for (name, label, view, text, expected) in cases {
             let clusters = clusters(text).count();
-            let (ranges, steps) = super::bimm_with_steps(view, text);
+            let (ranges, _, steps) = super::bimm_with_steps(view, text);
             assert_eq!(ranges, expected, "{name} {label}");
             assert!(steps <= 4 * clusters, "{name} {label}: {steps} steps");
         }
