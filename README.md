@@ -236,12 +236,35 @@ segmenter.segment('ស្រលាញ់ភ្នំពេញ').map((token) => t
 
 The embedded dictionary still works after adding custom words.
 
-## Segmentation evaluation
+## How does kh-lang compare with `Intl.Segmenter`?
 
-The [real Khmer fixture](test/fixtures/real-khmer.mjs) contains 60 original
-sentences with curated gold word boundaries covering news, chat, technology, numbers and
-abbreviations. `npm test` checks losslessness and reports word-boundary F1 by
-genre for both segmentation modes.
+Node’s built-in `Intl.Segmenter` scored highest on news. Use kh-lang if you
+need custom words or want to keep numbers like `៧:៣០` and abbreviations like
+`ប.ស.ស.` intact. Both modes keep those examples whole. For `ព្រឹកនេះ`, only
+`bimm` keeps one token. Both `viterbi` and `Intl.Segmenter` split it into
+`ព្រឹក` and `នេះ`.
+
+Word-boundary F1 (higher is better), measured 2026-12-13 on Node.js v26.13.0,
+ICU 78.3, with `new Intl.Segmenter('km', { granularity: 'word' })`.
+
+| Fixture | `bimm` | `viterbi` | `Intl.Segmenter` |
+| --- | ---: | ---: | ---: |
+| gold-100 | 0.9449 | 0.9845 | 0.9485 |
+| real-khmer | 0.9594 | 0.9739 | 0.8746 |
+| real-khmer / news | 0.9434 | 0.9533 | 0.9630 |
+| real-khmer / chat | 0.9116 | 0.9404 | 0.8933 |
+| real-khmer / tech | 0.9891 | 0.9947 | 0.8756 |
+| real-khmer / numbers | 0.9778 | 0.9778 | 0.7640 |
+| real-khmer / abbreviations | 0.9658 | 0.9925 | 0.8657 |
+
+Compare scores within each row. [gold-100](test/fixtures/gold-100.mjs) uses
+words from kh-lang’s dictionary. The 60 original sentences in
+[real-khmer](test/fixtures/real-khmer.mjs) follow kh-lang’s conventions for
+spaces, punctuation and numbers, and helped shape its dictionary supplement.
+Both fixtures count every internal token boundary, including those around spaces.
+
+Run `npm run build && node bench/compare.mjs` to reproduce the table.
+`npm test` checks losslessness and reports F1 by genre for both kh-lang modes.
 
 ## Benchmarks
 
