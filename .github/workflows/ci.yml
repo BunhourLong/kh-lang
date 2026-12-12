@@ -27,6 +27,22 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
 
+  msrv:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        id: rust
+        with:
+          toolchain: "1.88"
+      - run: cargo check --workspace --all-targets
+        env:
+          RUSTUP_TOOLCHAIN: ${{ steps.rust.outputs.name }}
+
   node:
     name: node (${{ matrix.os }}, ${{ matrix.node }})
     runs-on: ${{ matrix.os }}

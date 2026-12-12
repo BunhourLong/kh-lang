@@ -16,9 +16,12 @@ npm run build   # release addon
 
 ## Verify
 
-Run every gate before opening a pull request. CI runs the same checks.
+Run every gate before opening a pull request. CI checks the whole workspace
+on the minimum supported Rust version (1.88) and runs the other Rust checks
+on stable. Install the minimum version with `rustup toolchain install 1.88 --profile minimal`.
 
 ```sh
+cargo +1.88 check --workspace --all-targets
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
