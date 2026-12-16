@@ -1,0 +1,20 @@
+[package]
+name = "kh-lang-wasm"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.88"
+publish = false
+
+# Keep prototype dependencies out of the native workspace and release builds.
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+kh-lang-core = { path = "../kh-lang-core" }
+wasm-bindgen = "=0.2.130"
+
+[profile.release]
+lto = true
+codegen-units = 1

@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>kh-lang Wasm prototype</title>
+<pre id="results">Checking Wasm…</pre>
+<script type="module">
+  const results = document.querySelector('#results')
+  try {
+    const { cases, corpus } = await (await fetch('./target/web/cases.json')).json()
+    const start = performance.now()
+    const wasm = await import('./index.mjs')
+    await wasm.default()
+    const ready = performance.now()
+    wasm.segment(cases[0].text)
+    const first = performance.now() - ready
+    const { check, throughput } = await import('./check.mjs')
+    results.textContent = JSON.stringify({
+      parity: check(cases), loadMs: ready - start, firstMs: first,
+      MBps: throughput(corpus, { wasm }),
+    }, null, 2)
+  } catch (error) {
+    results.textContent = String(error)
+    throw error
+  }
+</script>
+</html>
