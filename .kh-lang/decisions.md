@@ -176,4 +176,4 @@ are unchanged. Jobs past ~30k context are also avoided by keeping briefs tight.
   | `segment`, `viterbi` | 44.8 MB/s | 41.7 MB/s (93%) | 41.9 MB/s |
 
   A rebuild on 2026-12-16 produced a byte-identical `.wasm` and the same ratios (bimm 91%, viterbi 94%).
-- Open for the user before any packaging, CI or release work: npm package name (`kh-lang-wasm` assumed, not reserved), output target (`web`, `bundler` or both) and whether it replaces T16.
+- User decisions (2026-12-16): npm name `kh-lang-wasm` (still to be reserved); `web` target only (explicit `init()`, runs in browsers, Deno, Bun and edge runtimes, and bundlers accept it; `bundler` and dual builds rejected as extra surface); it replaces T16, which is closed as superseded, so the napi WASI/emnapi path is not pursued.
