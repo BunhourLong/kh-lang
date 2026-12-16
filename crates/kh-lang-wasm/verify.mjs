@@ -3,6 +3,7 @@
 //   wasm-bindgen --target web --remove-name-section --out-dir target/web target/wasm32-unknown-unknown/release/kh_lang_wasm.wasm
 //   mv target/web/kh_lang_wasm.js target/web/kh_lang_wasm.mjs
 // Then from the repo root, after `npm run build`: node crates/kh-lang-wasm/verify.mjs
+import '../../bench/release-addon.mjs'
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { gzipSync } from 'node:zlib'
