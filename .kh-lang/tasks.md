@@ -215,6 +215,98 @@ Allowed files: `crates/kh-lang-wasm/*` (new), `Cargo.toml` (workspace members), 
 - Expected result (this task): a prototype `kh-lang-wasm` exposing `segment`, `clusters`, `normalize`, `splitSentences`, `insertZwsp` runs the same gold-100 + real-khmer expectations in Node via the wasm build and in one browser page; record `.wasm` size (raw and gzip), init time and segment throughput vs the native build in `decisions.md`; the user picks name/target/scope before any packaging, CI or release work (a follow-up task).
 - Done when: prototype numbers and the user's decisions are recorded; native gates still pass; nothing is published.
 
+## Milestone v0.6.0 — Audit follow-ups
+
+Queued 2026-12-17 from a whole-repo audit at `1633e96`. Measurements are from the release addon on darwin-arm64, Node.js v26.13.0, plus a scratch Rust bench over `kh-lang-core`. Every adversarial input tested (OOV runs, `ក។។។…`, long mark/joiner/coeng chains, dotted abbreviations, Latin) scaled linearly in all 4 entry points (`segment` bimm/viterbi, `insertZwsp` bimm/viterbi), and repeated `Segmenter` churn with `gc()` showed no leak (RSS flat at ~132 MB over 6 rounds). Ordered by priority. Tasks touching the same file depend on each other only to avoid edit conflicts. Still deliberately not queued: async/worker `segmentAsync`, `no_std`, OSS-Fuzz, re-segment-free viterbi `insertZwsp` (2x cost by design, for idempotency).
+
+### T26 napi-external-memory
+Tier: high (`src/index.rs` FFI) · Depends: none
+Allowed files: `src/index.rs`, `test/api.test.mjs` (or a new `test/memory.test.mjs`), `CHANGELOG.md`.
+- Goal: dropped `Segmenter`s holding many custom words are reclaimed by the garbage collector instead of growing the process until it runs out of memory.
+- Context: the native trie of custom words is invisible to V8, so dropping a large `Segmenter` creates no GC pressure. Reproduced: `new Segmenter({ dictionary: words })` with 100,000 distinct 10-letter Khmer words (the per-`Segmenter` cap, `src/index.rs:891-899`) costs ~76 MB native and builds in ~61 ms. Creating and dropping 12 of them in a loop without manual `gc()` grew RSS 190 → 1,107 MB while `heapUsed` stayed at 13–17 MB. A server that builds a `Segmenter` per request with a custom dictionary will OOM. napi 3.16.1 has `Env::adjust_external_memory(i64)` (`~/.cargo/registry/src/*/napi-3.16.1/src/env.rs:440`) and a custom-finalize hook (`#[napi(custom_finalize)]` + `ObjectFinalize::finalize(self, env)`, `napi-3.16.1/src/bindgen_runtime/mod.rs:32`). Constructor and `addWords` are at `src/index.rs:295-307` and `:364-384`; `WordBudget` already counts custom characters.
+- Expected result: the constructor and `addWords` report the custom-word memory they add (an estimate from the charged characters is enough; mark the per-character constant with a `shortcut:` comment naming how it was measured), and finalize gives the same amount back. The 12-iteration loop above, without manual `gc()`, stays far below its current 1.1 GB (target: peak RSS under 400 MB). A `Segmenter` with no custom words reports nothing (no overhead on the common path).
+- Done when: a regression test that fails before the fix (e.g. a child `node` process running the loop and asserting bounded RSS growth, with a generous margin so it is not flaky) passes; gates pass; the loop's before/after RSS is recorded in this task's notes in STATE.md.
+
+### T27 abbreviation-false-positive
+Tier: high (`segmenter.rs`) · Depends: none
+Allowed files: `crates/kh-lang-core/src/segmenter.rs`, `test/segment.test.mjs`, `CHANGELOG.md`.
+- Goal: an ordinary one-syllable word followed by `.` is no longer glued to the period as if it were an abbreviation.
+- Context: `abbreviation_len` (`segmenter.rs:357-378`, called at `:245`) treats any cluster that starts with a Khmer letter, then `.`, at the start of a Khmer run as an abbreviation. Many common words are a single cluster (`ខ្ញុំ`, `ទៅ`, `នេះ`). Reproduced: `segment(' ខ្ញុំ.')` → `[' ', 'ខ្ញុំ.']`; same for `ទៅ.` after a space or at the start of the text. Real abbreviations are bare letters (`ឧ.`) or chains of letter-plus-period pairs (`ស.ម.`, `ព.ស.`).
+- Expected result (assumed rule): a single pair counts as an abbreviation only when its cluster is one Khmer letter `U+1780..=U+17B3` plus optional joiners; chains of 2 or more pairs keep the current rule. `segment(' ខ្ញុំ.')` → `[' ', 'ខ្ញុំ', '.']`, `segment('ទៅ.')` → `['ទៅ', '.']`, `segment('ឧ. ')` and `segment('ស.ម.')` unchanged. If the fixtures show a real abbreviation that breaks this rule, record it and adjust the rule rather than the fixture.
+- Done when: new tests cover the four cases above; gold-100 and real-khmer F1 do not drop in either mode (record before/after); gates pass.
+
+### T28 core-randomized-invariants
+Tier: medium (tests only) · Depends: none
+Allowed files: `crates/kh-lang-core/tests/invariants.rs` (new), `test/fuzz.test.mjs`.
+- Goal: a deterministic randomized test proves the core's lossless and offset guarantees on the whole Khmer repertoire, so the core rewrites in T29 and T31 cannot silently break them.
+- Context: the only randomized test is JS (`test/fuzz.test.mjs:28-50`). Its alphabet has no ZWNJ/ZWJ, none of the marks `U+17C9..U+17D1`, `U+17D3`, `U+17DD` or `U+17B4/5`, no Khmer punctuation `។៕៖ៗ`, no Khmer Symbols `U+19E0..U+19FF`, and always follows a coeng with a base, so lone and trailing coengs, leading marks and joiner chains are never generated. The core has none. It must stay dependency-free (write a small PRNG, as the JS test does with mulberry32).
+- Expected result: a Rust integration test generates a fixed-seed corpus (at least 20,000 strings of length 0–64, plus a few of 10,000+ characters) over the whole Khmer block `U+1780..U+17FF`, `U+19E0..U+19FF`, ZWNJ, ZWJ, ZWSP, BOM, ASCII letters, digits, space, `.` `,` `:` `/` `!` `?`, an emoji and an astral character. For each string, in both modes, it asserts: `segment` tokens concatenate to the input with contiguous UTF-16 offsets starting at 0 and ending at the UTF-16 length; `insert_zwsp` is idempotent, and for inputs without U+200B, removing every U+200B restores the input; `clusters`, `runs` and `split_sentences` concatenate back with no empty piece; `normalize` equals the input minus U+200B and U+FEFF; nothing panics. Extend the JS fuzz alphabet with the same missing classes. Runs in under 10 s in a debug `cargo test`.
+- Done when: the tests pass on current code (if one fails, record the minimal failing input in STATE.md and stop; the fix is a separate task); gates pass.
+
+### T29 khmer-variant-folding
+Tier: high (`cluster.rs`/`matcher.rs`/`dictionary.rs`) · Depends: T28
+Allowed files: `crates/kh-lang-core/src/{fold.rs (new),dictionary.rs,matcher.rs,cluster.rs,lib.rs}`, `crates/kh-lang-core/licenses/` (SIL notice), `crates/kh-lang-core/README.md`, `test/fixtures/real-khmer-variants.mjs` (new), `test/real-khmer.test.mjs`, `.kh-lang/decisions.md`, `CHANGELOG.md`.
+- Goal: Khmer text typed with a different but visually identical encoding matches the dictionary the same way as the canonical spelling. This is the largest real-world accuracy gap found.
+- Context: lookups use the raw code points (`dictionary.rs:59-91`, `TrieView::advance` at `dictionary.rs:409-428`; `normalizer.rs:1-20` explains why no NFC). Reproduced: canonical `ខ្ញុំកើតនៅភ្នំពេញ` → `["ខ្ញុំ","កើត","នៅ","ភ្នំពេញ"]`, but with `ើ` typed as `េ`+`ី` (`U+17C1 U+17B8`) → `["ខ្ញុំ","កេី","ត","នៅ","ភ្នំពេញ"]`; `ពោល` with `ោ` typed as `េ`+`ា` → `["ពេា","ល"]`; subscript DA and TA are the same glyph, yet `ស្ដីពី` → one token while `ស្តីពី` → `["ស្តី","ពី"]`. SIL publishes a Khmer normalizer: https://github.com/sillsdev/khmer-character-specification/blob/master/python/scripts/khnormal — 246 lines, header "Copyright (c) 2021-2024, SIL Global. Licensed under MIT license", uses the Python `regex` package; checked 2026-12-17. A zero-dependency Rust port is allowed with the notice kept under `licenses/`. Check whether khnormal folds subscript DA/TA; if not, add that one fold with a comment.
+- Expected result: a folding function maps each cluster's characters to a canonical key. It is applied to dictionary keys at insert and to each cluster while walking the trie (both directions, base and overlay). Tokens still slice the original input, so losslessness, offsets and the public `normalize` are unchanged (assumed: no new public API in this task). The three reproductions above segment like their canonical spellings. A new fixture holds variant spellings of real-khmer sentences (decomposed vowels, reordered marks, DA/TA) whose F1 equals the canonical F1 in both modes. Throughput on `bench/core.rs` drops no more than 10% (use a fast path for clusters that need no folding).
+- Done when: before/after F1 (gold-100, real-khmer, variants) and bench numbers are recorded in `decisions.md`; T28 invariants and all gates pass.
+
+### T30 options-validation-fast-path
+Tier: high (`src/index.rs` FFI) · Depends: T26
+Allowed files: `src/index.rs`, `test/api.test.mjs`, `bench/bench.mjs`, `CHANGELOG.md`.
+- Goal: passing an options object no longer makes a call several times slower.
+- Context: `segment(short)` takes 1.16 µs but `segment(short, { mode: 'bimm' })` takes 8.11 µs (7x). `new Segmenter()` takes 0.51 µs, `new Segmenter({ mode: 'viterbi' })` 7.47 µs. Short = `ខ្ញុំស្រលាញ់ភ្នំពេញ`, which is typical of per-sentence calls. The cost is the plain-object check: `expect_object` → `is_branded` (`src/index.rs:419-541`) looks up `process.getBuiltinModule('node:util').types` on every call (`:544-556`), calls 14 `util.types` predicates plus 2 `has_slot` probes through `Reflect`, then `has_object_prototype` (`:637-681`). `test/api.test.mjs:308-355` lists the rejected shapes (proxies, null-prototype exotics, cross-realm `vm` objects, boxed primitives, buffers, …). Also `Segmenter::split` (`src/index.rs:331-343`) copies the body of `segment`; make it delegate.
+- Expected result: with an options object, both calls cost at most ~2 µs on the same machine (for example: cache the brand predicates once per env with napi instance data, or check the cheap N-API brands first and short-circuit when the prototype is this realm's `Object.prototype`). Every currently rejected shape still throws the same code, and a new case `Object.setPrototypeOf(new Map(), Object.prototype)` is pinned (rejected, or documented as accepted, matching whatever the chosen approach does). Error messages unchanged. `bench/bench.mjs` gains the two options lines.
+- Done when: api tests pass, including the new case; before/after numbers in STATE.md; gates pass.
+
+### T31 compact-dictionary-trie (measured experiment)
+Tier: medium (`dictionary.rs`) · Depends: T29
+Allowed files: `crates/kh-lang-core/src/dictionary.rs`, `bench/core.rs`, `.kh-lang/decisions.md`.
+- Goal: the embedded dictionary uses less memory and matching gets faster, without any API or behavior change.
+- Context: building the embedded dictionary (33,902 words, ~11 ms) raises process RSS by ~22.5 MB. Each `TrieNode` (`dictionary.rs:38-50`) is `Option<u32>` plus its own `Vec<(char, usize)>` heap allocation, in two tries (forward and backward), so every probe chases a pointer to a separate allocation. In the scratch bench, matching runs at ~106 MB/s while `clusters` (1,039 MB/s) and `runs` (1,183 MB/s) are 10x faster, so trie walks dominate `segment` (87 MB/s in core, 54 MB/s through N-API). The overlay (`DictionaryOverlay`, `:314-350`) must stay cheaply mutable for `addWords`. The `nodes.is_empty()` branch in `Trie::insert` (`:62-64`) is dead (the root always exists).
+- Expected result: try a compact layout (for example `u32` node ids, `(char, u32)` children in one shared array after the embedded build, `u32` frequency with a sentinel instead of `Option`). Ship it only if the embedded-dictionary RSS drops at least 40% and `bench/core.rs` bimm throughput improves at least 1.3x; otherwise revert and record the numbers. Either outcome closes the task.
+- Done when: a before/after table (RSS, build time, bimm/viterbi MB/s) is in `decisions.md`; T28 invariants and all gates pass.
+
+### T32 real-corpus-evaluation
+Tier: medium · Depends: none
+Allowed files: `bench/eval-khpos.mjs` (new), `.gitignore`, `README.md` (accuracy section), `.kh-lang/decisions.md`.
+- Goal: accuracy is measured on real, independently segmented Khmer text, not only on fixtures this project wrote.
+- Context: gold-100 is built by joining dictionary words (`scripts/generate-gold.mjs`), so it cannot show real-text misses. `real-khmer` (60 sentences) is the only real-text check, and `test/real-khmer.test.mjs:19-24` requires every supplement dictionary word to be justified by that same fixture. The F1 floors therefore measure the data the dictionary was tuned on, with no held-out set. khPOS: https://github.com/ye-kyaw-thu/khPOS — 12,000 manually word-segmented sentences (news, economics, politics), license CC BY-NC-SA 4.0, data in `corpus-draft-ver-1.0/`; checked 2026-12-17. It cannot be committed or embedded (v0.5.0 milestone note above), but an evaluation script may download it at run time for non-commercial measurement.
+- Expected result: `node bench/eval-khpos.mjs` downloads khPOS pinned to a commit SHA with a checked sha256 into a git-ignored directory, then prints boundary F1 for bimm, viterbi and `Intl.Segmenter('km', { granularity: 'word' })`. It also lists the 30 most frequent gold words the segmenter splits or merges, as input for dictionary and T29 work. Numbers go into `decisions.md` and a short README accuracy note (noting khPOS conventions differ for compounds). No CI job (needs network, assumed).
+- Done when: the script runs from a clean checkout and its output is recorded; gates pass.
+
+### T33 wasm-ci-and-lints
+Tier: high (`.github/workflows/*`) · Depends: none
+Allowed files: `crates/kh-lang-wasm/Cargo.toml`, `crates/kh-lang-wasm/src/lib.rs` (lint fixes only), `.github/workflows/ci.yml`, `CONTRIBUTING.md`.
+- Goal: the wasm crate is held to the same panic ban and parity checks as the native addon, so it cannot rot before it is packaged.
+- Context: `crates/kh-lang-wasm` has its own empty `[workspace]` and no `[lints]`, so the `unwrap_used`/`expect_used`/`panic`/`indexing_slicing`/`unreachable` bans in the root `Cargo.toml` (`[workspace.lints.clippy]`) do not apply to it, and no CI job builds or tests it. `crates/kh-lang-wasm/verify.mjs:1-5` documents the build (wasm32-unknown-unknown, `wasm-bindgen` CLI `=0.2.130`, `--target web`) and checks parity against the native addon. Packaging, npm name reservation and release stay out of scope (STATE: T25 user decisions).
+- Expected result: the wasm `Cargo.toml` declares the same five clippy denies. A `wasm` CI job (SHA-pinned actions, `permissions: {}` plus `contents: read`, `persist-credentials: false`, `npm ci --ignore-scripts`) installs the target and `wasm-bindgen-cli --locked --version 0.2.130`, runs `cargo clippy` and the release build for the wasm crate, builds the native addon, and runs `node crates/kh-lang-wasm/verify.mjs`.
+- Done when: actionlint (Docker) 0 findings; the same commands pass locally; gates pass; `github-actions-hardening` applies at pre-push.
+
+### T34 reject-unmatchable-custom-words
+Tier: high (`src/index.rs`) · Depends: T30
+Allowed files: `src/index.rs`, `index.d.ts` (via build), `test/api.test.mjs`, `README.md`, `CHANGELOG.md`.
+- Goal: `addWords` and the `dictionary` option refuse words that can never match, instead of accepting them silently.
+- Context: only Khmer runs reach the dictionary (`segmenter.rs:232-258`), and run boundaries split at any non-Khmer character. `validate_word` (`src/index.rs:928-948`) only rejects empty, whitespace-only, overlong and tab/newline words. Today these are accepted and do nothing: `'iPhone'`, `'​'`, a joiner-only `'‌'` (stored as the empty key, adding 10,000 to the viterbi frequency total), `'កូវីដ-19'`, `'ឆ្នាំ២០២៤'` (Khmer letters plus Khmer digits are separate runs).
+- Expected result (assumed: reject, since 0.x allows a breaking change with a CHANGELOG entry): a word whose characters do not all form a single `RunKind::Khmer` run throws `ERR_KH_WORDS` with a message naming the reason. The receiver stays unchanged, as today. README documents the rule.
+- Done when: api tests cover the five examples above plus one valid word; gates pass.
+
+### T35 token-output-fast-path (measured experiment)
+Tier: high (`src/index.rs`) · Depends: T34
+Allowed files: `src/index.rs`, `bench/bench.mjs`, `.kh-lang/decisions.md`.
+- Goal: `Segmenter#segment`/`split`, which return `{ text, start, end }` objects, get closer to the speed of top-level `segment`, which returns strings.
+- Context: on a 162,000-UTF-16-unit paragraph, top-level `segment` runs at 53.7 MB/s and `Segmenter#segment` at 34.8 MB/s. Creating a JS object with 3 named properties per token costs ~55% more. Conversion happens in `#[napi(object)] Token` (`src/index.rs:157-177`, used at `:311-343`). `index.js` is napi-generated, so the change must stay on the Rust side.
+- Expected result: try a cheaper object construction (for example one `napi_define_properties` call, or a cached template). Ship it only if `Segmenter#segment` gets at least 25% faster with byte-identical output (deep-equal on gold-100, real-khmer and the fuzz corpus); otherwise revert and record the numbers.
+- Done when: before/after numbers are in `decisions.md`; gates pass.
+
+### T36 mixed-script-tokens (design exploration first)
+Tier: medium (design exploration; production change is a follow-up) · Depends: none
+Allowed files: scratch prototypes only (outside the repo or under a git-ignored directory), `.kh-lang/decisions.md`.
+- Goal: the user decides how non-Khmer text inside Khmer sentences should be tokenized.
+- Context: every maximal non-Khmer run is one token, including its surrounding spaces (`segmenter.rs:240-243`): `segment('ខ្ញុំប្រើ iPhone 15 Pro ជារៀងរាល់ថ្ងៃ')` → `["ខ្ញុំ","ប្រើ"," iPhone 15 Pro ","ជា","រៀងរាល់ថ្ងៃ"]`; `'ទាក់ទង info@example.com ឬ https://ex.com/a?b=1'` → `[…," info@example.com ","ឬ"," https://ex.com/a?b=1"]`. Search indexing and word counting want ` `, `iPhone`, ` `, `15`, …. Losslessness and Khmer behavior must not change.
+- Expected result: two disposable prototypes on the same sample set (the real-khmer fixture plus 20 mixed-script lines with Latin words, numbers, URLs, emails and emoji). A: current behavior. B: non-Khmer runs split into whitespace, word (letters/digits) and punctuation tokens, with URLs and emails kept whole. Show both outputs side by side, the F1 effect on real-khmer, and the API choice (new default in 0.x vs opt-in option). The user picks; record the decision. No production code in this task.
+- Done when: both prototypes ran on the same samples, tradeoffs are noted, and the user's choice is recorded in `decisions.md` before any production work starts.
+
 ---
 
 Verification (all tasks):
