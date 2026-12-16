@@ -43,6 +43,19 @@ jobs:
         env:
           RUSTUP_TOOLCHAIN: ${{ steps.rust.outputs.name }}
 
+  # Compares kh-lang-core with its latest crates.io release (the baseline).
+  semver-checks:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - run: cargo install cargo-semver-checks --locked --version 0.52.0
+      - run: cargo semver-checks check-release -p kh-lang-core
+
   node:
     name: node (${{ matrix.os }}, ${{ matrix.node }})
     runs-on: ${{ matrix.os }}
