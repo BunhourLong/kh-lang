@@ -227,6 +227,30 @@ Allowed files: `src/index.rs`, `test/api.test.mjs` (or a new `test/memory.test.m
 - Expected result: the constructor and `addWords` report the custom-word memory they add (an estimate from the charged characters is enough; mark the per-character constant with a `shortcut:` comment naming how it was measured), and finalize gives the same amount back. The 12-iteration loop above, without manual `gc()`, stays far below its current 1.1 GB (target: peak RSS under 400 MB). A `Segmenter` with no custom words reports nothing (no overhead on the common path).
 - Done when: a regression test that fails before the fix (e.g. a child `node` process running the loop and asserting bounded RSS growth, with a generous margin so it is not flaky) passes; gates pass; the loop's before/after RSS is recorded in this task's notes in STATE.md.
 
+Design (settled 2026-12-25 by the main session, after prototypes; replaces "Expected result" above where they differ):
+- Corrected diagnosis: the growth is in loops that never return to the event loop (synchronous or microtask-only). Node runs N-API finalizers only from `SetImmediate` (`node_napi_env__::EnqueueFinalizer`, checked in Node v20.16.0 and v24.18.1 source), so even a forced `gc()` in every round frees nothing. `adjust_external_memory` alone does not help there. V8's `process.memoryUsage().external` does not show adjusted memory, so tests cannot use it.
+- Approaches compared (peak memory footprint, release addon, Node 24.18.1, darwin-arm64):
+
+  | case | today | A: `adjust_external_memory` + finalize | B: A + sweep of dead wrappers |
+  | --- | --- | --- | --- |
+  | sync, 30k words x 12 | 535 MB | 532 MB | 269 MB (270 MB at 36 rounds) |
+  | sync, 1,200 words of 250 chars x 12 | 604 MB | 603 MB | 334 MB (363 MB at 48 rounds) |
+  | sync, 50-word glossary per document x 5,000 | 465 MB (893 MB at 10,000) | 465 MB | 74 MB (73 MB at 40,000) |
+  | event loop, 30k words x 12 | 296 MB | 227 MB | 227 MB |
+
+  Also considered: C, sharing one trie between Segmenters built from identical words (parsing is 6.0 of 23.4 ms, so up to ~3.9x faster construction, but it does nothing for per-document glossaries); D, a compact trie (that is T31; lowers the constant, growth stays unbounded). **Chosen: B**, the only one that bounds every case.
+- How B works: a weak `napi_ref` (`napi_create_reference` with count 0) to the JS object reads as empty as soon as the object is collected, before its finalizer runs (`Reference::WeakCallback` resets it). So the addon can free a dead `Segmenter`'s words itself.
+  - `Segmenter` holds `Rc<RefCell<State>>` (`State { inner: CoreSegmenter, budget: WordBudget }`, `Default`) plus its own weak `napi_ref`, null until it first has custom words.
+  - A `thread_local!` list holds, per `Segmenter` with custom words, the env, that ref and a `std::rc::Weak` to the state. When the bytes charged since the last sweep reach `max(32 MiB, 2 x live bytes after the last sweep)`, the list is swept (amortized O(1) per construction): an entry whose `Weak` is dead is dropped without touching its ref; an entry whose ref reads empty has its state taken (freeing the words) and is dropped; the rest stay.
+  - Safety rule: the ref is only read while the `Weak` upgrades, i.e. before the finalizer ran, so the env and the ref are still valid. Only `finalize` deletes the ref. `finalize` never touches the list.
+  - Bytes are given back to V8 exactly once: whoever takes the state (sweep or finalize) gives back the bytes of the budget it took. Call `adjust_external_memory` with no `RefCell` borrow held.
+  - Constructor and `addWords` share one tracking function. Adding zero characters does nothing.
+- Estimate: 160 B per charged character (measured 150-165 B with the prototype; `shortcut:` comment). Make the two older comments that say ~200 B and ~250 B (`MAX_WORD_CHARS`, `MAX_CUSTOM_WORDS`) agree with it.
+- If creating the weak ref fails, the `Segmenter` is not watched and its memory is freed by the finalizer as today; no new error code.
+- Regression tests in `test/memory.test.mjs` (new), each in a child `node` process, run concurrently: (1) synchronous loop, 10,000 `Segmenter`s with a 50-word glossary: peak RSS under 400 MB; (2) synchronous loop, 24 `Segmenter`s with 1,200 words of 250 characters: peak RSS under 700 MB. In both, a `Segmenter` created before the loop still matches its custom word after it, `addWords` on it still works, and the child exits 0 after yielding to the event loop so the deferred finalizers run. (3) a `Worker` that creates custom-word `Segmenter`s and exits: exit code 0. Both limits must fail on the code before the fix.
+
+#### Notes
+
 ### T27 abbreviation-false-positive
 Tier: high (`segmenter.rs`) · Depends: none
 Allowed files: `crates/kh-lang-core/src/segmenter.rs`, `test/segment.test.mjs`, `CHANGELOG.md`.
