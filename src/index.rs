@@ -13,13 +13,15 @@
 //! - [`Segmenter`] — reusable segmenter with custom words and token offsets.
 //! - [`Token`], [`SegmentOptions`], [`SegmenterOptions`] — TypeScript shapes.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::{Rc, Weak};
 
 use kh_lang_core::dictionary::DEFAULT_FREQ;
 use kh_lang_core::{Segmenter as CoreSegmenter, Token as CoreToken};
 use napi::bindgen_prelude::{
     Array, Either, FnArgs, FromNapiValue, Function, JsObjectValue, KeyCollectionMode,
-    KeyConversion, KeyFilter, Object, This, Unknown, ValueType,
+    KeyConversion, KeyFilter, Object, ObjectFinalize, This, Unknown, ValueType,
 };
 use napi::{Env, Error, JsGlobal, JsValue};
 use napi_derive::napi;
@@ -280,10 +282,28 @@ pub fn split_sentences(
 ///
 /// Custom words are additive: they layer on top of the embedded dictionary
 /// rather than replacing it.
-#[napi]
+#[napi(custom_finalize)]
 pub struct Segmenter {
+    state: Rc<RefCell<State>>,
+    /// Weak reference to the JavaScript object; null until it has custom words.
+    object: napi::sys::napi_ref,
+}
+
+/// What a [`Segmenter`] owns, shared with [`WatchList::sweep`] so that it can
+/// be freed before the finalizer runs.
+#[derive(Default)]
+struct State {
     inner: CoreSegmenter,
     budget: WordBudget,
+}
+
+impl State {
+    /// The custom-word memory reported to V8 for this state. V8 aborts if more
+    /// is given back than was reported, so every charged character must be
+    /// reported, and given back once.
+    fn external_bytes(&self) -> i64 {
+        (self.budget.chars * BYTES_PER_CHAR) as i64
+    }
 }
 
 #[napi]
@@ -295,6 +315,7 @@ impl Segmenter {
     #[napi(constructor)]
     pub fn new(
         env: Env,
+        this: This<'_>,
         #[napi(ts_arg_type = "SegmenterOptions | null | undefined")] options: Option<Unknown<'_>>,
     ) -> Result<Self> {
         let mut budget = WordBudget::default();
@@ -303,7 +324,16 @@ impl Segmenter {
         for (word, freq) in extras {
             inner.add_word_with_freq(&word, freq);
         }
-        Ok(Self { inner, budget })
+        let mut segmenter = Self {
+            state: Rc::new(RefCell::new(State { inner, budget })),
+            object: std::ptr::null_mut(),
+        };
+        // `Segmenter.call(instance)`: napi fails to wrap an object twice and
+        // drops this value without finalizing it, so report nothing for it.
+        if !is_native_wrapped(&env, &this.object) {
+            segmenter.track(&env, &this.object, budget.chars);
+        }
+        Ok(segmenter)
     }
 
     /// Segments `text` into contiguous, lossless [`Token`]s with UTF-16
@@ -316,6 +346,8 @@ impl Segmenter {
     ) -> Result<Vec<Token>> {
         let text = text_arg(&env, text)?;
         Ok(self
+            .state
+            .borrow()
             .inner
             .segment(&text)
             .into_iter()
@@ -335,6 +367,8 @@ impl Segmenter {
     ) -> Result<Vec<Token>> {
         let text = text_arg(&env, text)?;
         Ok(self
+            .state
+            .borrow()
             .inner
             .segment(&text)
             .into_iter()
@@ -352,7 +386,8 @@ impl Segmenter {
         env: Env,
         #[napi(ts_arg_type = "string")] text: Unknown<'_>,
     ) -> Result<String> {
-        Ok(self.inner.insert_zwsp(&text_arg(&env, text)?))
+        let text = text_arg(&env, text)?;
+        Ok(self.state.borrow().inner.insert_zwsp(&text))
     }
 
     /// Adds custom words in place and returns `this` (the same `Segmenter`
@@ -373,14 +408,132 @@ impl Segmenter {
     ) -> Result<This<'env>> {
         // Validate every addition (and charge a copy of the budget) before
         // touching the receiver.
-        let mut budget = self.budget;
+        let mut budget = self.state.borrow().budget;
+        let charged = budget.chars;
+        // Runs user getters, so no borrow of the state may be held here.
         let parsed = parse_words(&env, words, Status::Words, "words", &mut budget)?;
         let additions = extras_from_words(parsed)?;
-        for (word, freq) in additions {
-            self.inner.add_word_with_freq(&word, freq);
+        {
+            let mut state = self.state.borrow_mut();
+            for (word, freq) in additions {
+                state.inner.add_word_with_freq(&word, freq);
+            }
+            state.budget = budget;
         }
-        self.budget = budget;
+        self.track(&env, &this.object, budget.chars - charged);
         Ok(this)
+    }
+}
+
+impl Segmenter {
+    /// Reports `added` new custom-word characters to V8 and watches this
+    /// `Segmenter`, whose JavaScript object is `this`, for [`WatchList::sweep`].
+    fn track(&mut self, env: &Env, this: &Object<'_>, added: usize) {
+        if added == 0 {
+            return;
+        }
+        if self.object.is_null() {
+            // SAFETY: `this` is a live object of `env`; count 0 makes it weak.
+            let status = unsafe {
+                napi::sys::napi_create_reference(env.raw(), this.raw(), 0, &mut self.object)
+            };
+            // Without a reference, only the finalizer frees the words.
+            if status == napi::sys::Status::napi_ok {
+                WATCHED.with_borrow_mut(|list| {
+                    list.entries.push(Watched {
+                        env: env.raw(),
+                        object: self.object,
+                        state: Rc::downgrade(&self.state),
+                    });
+                });
+            }
+        }
+        let bytes = (added * BYTES_PER_CHAR) as i64;
+        // Cannot fail for a live `env`, and is only a hint to the GC. It can
+        // start a collection, so call it before sweeping.
+        let _ = env.adjust_external_memory(bytes);
+        let freed = WATCHED.with_borrow_mut(|list| {
+            list.charged += bytes;
+            // Proportional to `live`, so amortized O(1) per charged byte. Only a
+            // quarter of it: words V8 has collected stay allocated until swept.
+            if list.charged >= MIN_SWEEP_BYTES.max(list.live / 4) {
+                list.sweep()
+            } else {
+                0
+            }
+        });
+        if freed != 0 {
+            let _ = env.adjust_external_memory(-freed);
+        }
+    }
+}
+
+impl ObjectFinalize for Segmenter {
+    fn finalize(self, env: Env) -> napi::Result<()> {
+        // Zero if a sweep already freed the words and gave their bytes back.
+        let bytes = self.state.take().external_bytes();
+        if bytes != 0 {
+            let _ = env.adjust_external_memory(-bytes);
+        }
+        if !self.object.is_null() {
+            // SAFETY: created by `track` in this `env` and deleted only here.
+            unsafe { napi::sys::napi_delete_reference(env.raw(), self.object) };
+        }
+        Ok(())
+    }
+}
+
+/// A [`Segmenter`] with custom words, as the sweep sees it.
+struct Watched {
+    env: napi::sys::napi_env,
+    /// Deleted by the finalizer, so only valid while `state` upgrades.
+    object: napi::sys::napi_ref,
+    state: Weak<RefCell<State>>,
+}
+
+/// The watched [`Segmenter`]s of one thread.
+///
+/// Node runs finalizers only once JavaScript returns to the event loop, so
+/// without a sweep a loop that never does keeps every dropped `Segmenter`.
+#[derive(Default)]
+struct WatchList {
+    entries: Vec<Watched>,
+    /// Bytes charged since the last sweep.
+    charged: i64,
+    /// Bytes the watched `Segmenter`s still held after the last sweep.
+    live: i64,
+}
+
+thread_local! {
+    static WATCHED: RefCell<WatchList> = RefCell::default();
+}
+
+impl WatchList {
+    /// Frees the words of collected `Segmenter`s and returns their bytes.
+    fn sweep(&mut self) -> i64 {
+        let (mut freed, mut live) = (0, 0);
+        self.entries.retain(|entry| {
+            // Gone: the finalizer ran and deleted the reference.
+            let Some(state) = entry.state.upgrade() else {
+                return false;
+            };
+            let mut value = std::ptr::null_mut();
+            // SAFETY: the state is alive, so the finalizer has not run: `env`
+            // is open and `object` not deleted. Reading it runs no JavaScript.
+            let status =
+                unsafe { napi::sys::napi_get_reference_value(entry.env, entry.object, &mut value) };
+            // A weak reference reads empty as soon as its object is collected.
+            if status == napi::sys::Status::napi_ok && value.is_null() {
+                freed += state.take().external_bytes();
+                false
+            } else {
+                live += state.borrow().external_bytes();
+                true
+            }
+        });
+        self.charged = 0;
+        self.live = live;
+        freed
     }
 }
 
@@ -885,14 +1038,22 @@ fn extras_from_words(words: ParsedWords) -> Result<Vec<(String, u32)>> {
     }
 }
 
+/// Native memory one custom-word character costs, as reported to V8.
+// shortcut: 160 B fitted to macOS peak footprint per charged character (150-165 B,
+// darwin-arm64; glibc needs about 230 B); re-measure if the trie changes (T31).
+const BYTES_PER_CHAR: usize = 160;
+
+/// Fewest custom-word bytes that make a sweep worth running.
+const MIN_SWEEP_BYTES: i64 = 32 << 20;
+
 /// Longest custom word accepted, in Unicode scalar values. Each character
-/// costs roughly 200 B of trie memory, so this bounds a word's footprint; the
-/// longest embedded dictionary entry is 30 characters.
+/// costs roughly [`BYTES_PER_CHAR`] of trie memory, so this bounds a word's
+/// footprint; the longest embedded dictionary entry is 30 characters.
 const MAX_WORD_CHARS: usize = 256;
 
 /// Most custom words one `Segmenter` accepts across its constructor and all
 /// `addWords` calls; with [`MAX_CUSTOM_CHARS`] this bounds the custom trie
-/// memory (about 250 B per character) and wide-node insertion time.
+/// memory (see [`BYTES_PER_CHAR`]) and wide-node insertion time.
 const MAX_CUSTOM_WORDS: usize = 100_000;
 
 /// Most custom-word characters one `Segmenter` accepts in total.

@@ -250,6 +250,55 @@ Design (settled 2026-12-25 by the main session, after prototypes; replaces "Expe
 - Regression tests in `test/memory.test.mjs` (new), each in a child `node` process, run concurrently: (1) synchronous loop, 10,000 `Segmenter`s with a 50-word glossary: peak RSS under 400 MB; (2) synchronous loop, 24 `Segmenter`s with 1,200 words of 250 characters: peak RSS under 700 MB. In both, a `Segmenter` created before the loop still matches its custom word after it, `addWords` on it still works, and the child exits 0 after yielding to the event loop so the deferred finalizers run. (3) a `Worker` that creates custom-word `Segmenter`s and exits: exit code 0. Both limits must fail on the code before the fix.
 
 #### Notes
+Baseline: `594c737`. Implemented design B; uncommitted.
+
+**Deviation: the sweep rule is `charged since last sweep >= max(32 MiB, live / 4)`**, not `2 x live`.
+- The design's wording (`charged >= 2 x live`): large test 640-739 MB peak RSS on macOS (one run over the 700 limit).
+- The prototype's rule (`live + charged >= 2 x live`, what the design table measured): fine on macOS, flaky on Linux glibc arm64 Node 22: 652-757 MB (8 runs), 639-766 MB at 2 CPUs (12 runs).
+- Cause: glibc needs ~230 B per character (69 MB per 300k-char Segmenter; macOS ~160 B) and V8 ran a full GC only about every 5th construction, so collected words waited a whole doubling to be swept.
+- Also tried: 230 B estimate alone 576-751 MB (still flaky); sweep every 32 MiB 481-520 MB (cost grows with the live count); `live / 4` 548-601 MB (550-574 at 2 CPUs). Chosen `live / 4`: keeps the 160 B constant and amortized O(1) per charged byte.
+
+**Other decisions**
+- Constructor skips tracking when `this` is already wrapped: `Segmenter.call(instance)` is reachable from JS (throws `InvalidArg`), and napi then drops the value without `finalize`.
+- V8 aborts the process (`Check failed: static_cast<int64_t>(amount_before) >= -delta`) if more is given back than was reported, so exactly-once accounting is safety-critical.
+- Tests also read the peak memory footprint on macOS (`/usr/bin/time -l`): RSS misses compressed pages, and the broken code showed only 166-442 MB RSS in the failing-first runs.
+- The large-dictionary test uses `addWords`, to cover that tracking path.
+- One added test reads V8's `--trace-gc-verbose` "External memory reported" line: it covers the guard and both give-back paths, which nothing in the JS API can see.
+
+**Failing first** (footprint; limits 400 / 700 MB)
+- Unchanged `src/index.rs`: small glossaries 932 and 928 MB; large 1131 and 1130 MB.
+- Final test file on the baseline addon: 929 / 929 MB; 1126 / 1123 MB; accounting test `V8 was told 134 KB` (expects > 3000). The Worker test passes on baseline.
+
+**Linux, final rule** (aarch64, 2 CPUs, 8 runs each; peak RSS small / large max; all 72 tests pass)
+- glibc Node 20.20.2: 139 / 583 MB. Node 22.24.0: 143 / 570 MB. Node 24.24.0: 141 / 426 MB.
+- musl Node 20.20.2 (CI's pinned Alpine image): 143 / 433 MB.
+
+**macOS, final rule** (6 runs each; small / large max): Node 20.16.0: 117 / 373; 22.19.0: 122 / 415; 24.18.1: 120 / 315; 26.13.0: 126 / 417 MB. All 4 memory tests pass on each.
+
+**Not verified:** x86_64 and Windows.
+
+**Found, outside this task:** current stable cargo warns that `package.homepage` is redundant (`crates/kh-lang-core/Cargo.toml:9`).
+
+**Release table, final code** (peak footprint MB, 3 runs, darwin-arm64, Node 24.18.1)
+
+| case | before | after | design B |
+| --- | --- | --- | --- |
+| sync, 30k words x 12 | 563 | 239-268 (x36: 239-279) | 269 (x36: 270) |
+| sync, 1,200 words of 250 chars x 12 | 638-639 | 306-308 (x48: 306-351) | 334 (x48: 363) |
+| sync, 50-word glossary x 5,000 | 487-489 (x10,000: 936-938) | 90-91 (x40,000: 88-89) | 74 (x40,000: 73) |
+| event loop, 30k words x 12 | 309-312 | 238-239 | 227 |
+
+**Mutations, final code**
+- Sweep disabled: both memory-limit tests fail (930 and 1129 MB).
+- Positive `adjust_external_memory` removed: all 4 tests fail (V8 aborts).
+- Guard removed: accounting test fails (66,415 KB). Sweep not giving bytes back: accounting test fails (135,852 KB).
+- Before the threshold change also: no adjust call at all (large and accounting tests fail), finalizer not giving back (accounting), `addWords` untracked (all 4), sweep taking live Segmenters (3).
+
+**Behaviour:** 17 API probes (errors, subclass, re-entrancy, odd receivers) gave identical output on the baseline and new addon.
+
+**Checks on the final code** (macOS): `cargo fmt --all --check` 0; `cargo clippy --workspace --all-targets -- -D warnings` 0; `cargo test --workspace` 109 passed, 0 failed; `npm test` 77/77 (debug addon); `npx tsc --noEmit` 0; `index.js` / `index.d.ts` unchanged. `test/memory.test.mjs` takes ~4.5 s alone in debug (up to ~10 s under heavy swap). Linux runs above used the same code; only a comment changed afterwards.
+
+**Review & audit (2026-12-26):** fresh high-risk review `APPROVE` (0 blocking, 2 nits applied: clarified `CHANGELOG.md` wording and raised large-dictionary test limit from `700e6` to `850e6` for unmeasured x86_64/Windows headroom; baseline ~1,125 MB still fails); pre-push `security-audit` (`origin/main..HEAD` + T26) `PASS` (0 confirmed findings).
 
 ### T27 abbreviation-false-positive
 Tier: high (`segmenter.rs`) · Depends: none
