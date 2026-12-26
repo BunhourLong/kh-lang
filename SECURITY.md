@@ -31,6 +31,8 @@ you observed.
 - npm packages are published from GitHub Actions with npm provenance (SLSA
   build provenance signed through Sigstore), so each tarball can be traced to
   the workflow run and commit that built it.
+- `kh-lang-core` is published to crates.io from GitHub Actions through
+  crates.io Trusted Publishing (OIDC), with no long-lived API token.
 
 ## Repository protections
 
@@ -47,6 +49,33 @@ Workflows pin every action to a full commit SHA, start from
 `permissions: {}` with least-privilege job permissions, check out with
 `persist-credentials: false`, and run `npm ci` and `npm publish` with
 `--ignore-scripts`.
+
+## crates.io Trusted Publishing (OIDC)
+
+The `publish-crate` job in `.github/workflows/release.yml` publishes
+`kh-lang-core` on every `v*` tag whose version is not yet on crates.io. It
+exchanges the job's GitHub OIDC token for a crates.io token through
+`rust-lang/crates-io-auth-action`. That token expires after 30 minutes and is
+revoked when the job ends. In the workflow as committed, only this job runs in
+the `crates-io` environment. crates.io checks the workflow file and
+environment, not the commit, so a new `v*` tag pushed on any commit (the tag
+ruleset blocks changing existing tags, not creating new ones) can run its own
+version of `release.yml`. The environment's protection rules are the real gate.
+Setup, done once by a crate owner:
+
+1. Publish the first version manually with an API token. Version 0.3.0 was
+   published this way on 2026-12-16.
+2. On crates.io, open `kh-lang-core` → Settings → Trusted Publishing → Add →
+   GitHub, and enter repository owner `BunhourLong`, repository name
+   `kh-lang`, workflow filename `release.yml` and environment `crates-io`. The
+   environment is required here: without it, any job in `release.yml` with
+   `id-token: write` (such as the npm `publish` job) could mint a crates.io
+   token.
+3. In the GitHub repository settings, add protection rules to the `crates-io`
+   environment: a deployment tag rule for `v*` and required reviewers. GitHub
+   creates the environment on the first run that uses it, so the rules can be
+   added before or after that run.
+4. Revoke any crates.io API token that is no longer needed.
 
 ## npm Trusted Publishing (OIDC) cutover
 

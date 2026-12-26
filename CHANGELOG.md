@@ -60,6 +60,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The npm publish job runs on Node 24 (npm 11), ready for npm Trusted
   Publishing.
 
+### Fixed
+
+- The custom words of dropped `Segmenter`s are now freed even in code that
+  never returns to the event loop (a synchronous loop, or one that only awaits
+  already-resolved promises). The small `Segmenter` object itself is still
+  released only when the event loop runs. Before, such a loop, for example one
+  `Segmenter` per document with its own glossary, kept growing the process and
+  could run it out of memory.
+
 ### Security
 
 - `main` and `v*` release tags are protected by repository rulesets, and
